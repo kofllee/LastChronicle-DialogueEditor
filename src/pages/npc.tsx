@@ -435,9 +435,15 @@ function TextView({ p, doc, onChange, problems, pending }: { p: Project; doc: Np
   const rev = useStore((s) => s.rev);
   useEffect(() => {
     if (doc.events === emitted.current && rev === seenRev.current) return;
+    const next = toText(p, doc.events);
+    // Our own save comes back as a new object with the same content: keep the text as typed
+    // (an empty new line or spacing would be lost if it were printed again).
+    if (rev === seenRev.current && next === toText(p, emitted.current)) {
+      emitted.current = doc.events;
+      return;
+    }
     seenRev.current = rev;
     emitted.current = doc.events;
-    const next = toText(p, doc.events);
     setText(next);
     setParse(fromText(p, next, doc.events));
     // eslint-disable-next-line react-hooks/exhaustive-deps
