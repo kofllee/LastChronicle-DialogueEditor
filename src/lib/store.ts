@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef } from "react";
 import { create } from "zustand";
-import { backend, type DocRow, type Presence } from "./backend";
+import { backend, type DocRow, type EditorProfile, type Presence } from "./backend";
 import { demoProject } from "./demo";
 import { type Kind, type Project, emptyProject, upgradeDoc } from "./model";
 
@@ -13,11 +13,11 @@ interface State {
   project: Project;
   status: Status;
   error: string;
-  user: string | null;
+  user: EditorProfile | null;
+  authError: string;
   ready: boolean;
   init(): Promise<void>;
-  sendCode(email: string): Promise<string | null>;
-  verifyCode(email: string, code: string): Promise<string | null>;
+  signIn(): Promise<void>;
   signOut(): Promise<void>;
   set<K extends Kind>(kind: K, id: string, value: Project[K][string]): void;
   update<K extends Kind>(kind: K, id: string, fn: (v: Project[K][string]) => Project[K][string]): void;
@@ -90,7 +90,7 @@ export function useDeferredCommit<T>(commit: (v: T) => void, delay = 150) {
 type Step = { kind: Kind; id: string; before: unknown; after: unknown; at: number };
 const undoStack: Step[] = [];
 const redoStack: Step[] = [];
-let track: ((page: string) => void) | null = null;
+let presence: ReturnType<typeof backend.presence> | null = null;
 let currentPage = "";
 let loading: Promise<void> | null = null;
 const DEMO_VERSION = "4";
@@ -167,8 +167,11 @@ export const useStore = create<State>((set, get) => {
         set({ ready: true });
         await get().replaceAll(demoProject());
       } else set({ project, status: "saved", ready: true });
-      track = backend.presence(get().user ?? "", (people) => set({ people }));
-      track(currentPage);
+      const user = get().user;
+      if (!user) return;
+      presence?.close();
+      presence = backend.presence(user, (people) => set({ people }));
+      presence.track(currentPage);
       unsubscribe?.();
       unsubscribe = backend.subscribe(apply);
     } catch (e) {
@@ -181,30 +184,37 @@ export const useStore = create<State>((set, get) => {
     status: "loading",
     error: "",
     user: null,
+    authError: "",
     ready: false,
     async init() {
-      // A broken or stuck saved session (old login, another tab holding it) must not leave a blank page: show the login.
-      const user = await Promise.race([
-        backend.session().catch((e) => (console.error("session", e), null)),
-        new Promise<null>((r) => setTimeout(() => r(null), 8000)),
-      ]);
-      set({ user });
-      // Runs once even when React mounts twice in development.
-      if (user) await (loading ??= load());
-      else set({ ready: true });
+      await (loading ??= (async () => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          const user = await Promise.race([
+            backend.session(),
+            new Promise<never>((_, reject) => {
+              timer = setTimeout(() => reject(new Error("Проверка входа заняла слишком много времени. Попробуйте ещё раз.")), 8000);
+            }),
+          ]);
+          set({ user });
+          if (user) await load();
+          else set({ ready: true });
+        } catch (e) {
+          set({ authError: (e as Error).message, ready: true });
+        } finally {
+          clearTimeout(timer);
+        }
+      })());
     },
-    sendCode: (email) => backend.sendCode(email),
-    async verifyCode(email, code) {
-      const error = await backend.verifyCode(email, code);
-      if (error) return error;
-      set({ user: await backend.session(), ready: false });
-      await load();
-      return null;
-    },
+    signIn: () => backend.signIn(),
     async signOut() {
-      unsubscribe?.();
       await backend.signOut();
-      set({ user: null, project: emptyProject() });
+      presence?.close();
+      presence = null;
+      unsubscribe?.();
+      unsubscribe = null;
+      loading = null;
+      set({ user: null, people: [], authError: "", project: emptyProject() });
     },
     canUndo: false,
     rev: 0,
@@ -212,7 +222,7 @@ export const useStore = create<State>((set, get) => {
     people: [],
     setPage(page) {
       currentPage = page;
-      track?.(page);
+      presence?.track(page);
     },
     undo() {
       flushEdits();

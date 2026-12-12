@@ -10,7 +10,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { ContextMenuHost } from "@/components/context-menu";
 import { Button } from "@/components/ui/button";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { type Presence, backend } from "@/lib/backend";
+import { type EditorProfile, type Presence, backend } from "@/lib/backend";
 import { useEngineStatus } from "@/lib/engine";
 import { LANGUAGE_NAME, PLAYER, languagesOf, sorted } from "@/lib/model";
 import { href, useRoute } from "@/lib/route";
@@ -36,16 +36,23 @@ export default function Editor() {
   );
 }
 
-// Small initials of the people who have this page open.
+function Avatar({ profile, className }: { profile: EditorProfile; className?: string }) {
+  const [failed, setFailed] = useState<string | null>(null);
+  return (
+    <span title={profile.name} className={cn("relative flex shrink-0 items-center justify-center overflow-hidden rounded-full text-[10px] font-semibold uppercase text-white", className)} style={{ background: hue(profile.id) }}>
+      {profile.name[0]}
+      {profile.avatar && profile.avatar !== failed && (
+        <img src={profile.avatar} alt="" referrerPolicy="no-referrer" onError={() => setFailed(profile.avatar)} className="absolute inset-0 size-full object-cover" />
+      )}
+    </span>
+  );
+}
+
 function Faces({ people }: { people: Presence[] }) {
   if (!people.length) return null;
   return (
     <span className="ml-auto flex -space-x-1">
-      {people.slice(0, 3).map((x) => (
-        <span key={x.user} title={x.user} className="flex size-4.5 items-center justify-center rounded-full border border-background text-[11px] font-semibold uppercase text-white" style={{ background: hue(x.user) }}>
-          {x.user[0]}
-        </span>
-      ))}
+      {people.slice(0, 3).map((x) => <Avatar key={x.id} profile={x} className="size-4.5 border border-background" />)}
     </span>
   );
 }
@@ -141,9 +148,9 @@ function Shell() {
         {people.filter((x) => !x.self).length > 0 && (
           <div className="space-y-1 border-t px-3 py-2 text-xs text-stone-500">
             {people.filter((x) => !x.self).map((x) => (
-              <div key={x.user} className="flex items-center gap-2">
-                <span className="size-2 shrink-0 rounded-full" style={{ background: hue(x.user) }} />
-                <span className="truncate">{x.user.split("@")[0]}</span>
+              <div key={x.id} className="flex items-center gap-2">
+                <Avatar profile={x} className="size-5" />
+                <span className="truncate">{x.name}</span>
                 <span className="ml-auto shrink-0 text-stone-400">{pageName(project, x.page)}</span>
               </div>
             ))}
@@ -156,7 +163,8 @@ function Shell() {
             title={status === "error" ? error : undefined}
             className={cn("size-2 shrink-0 rounded-full", status === "saved" ? "bg-emerald-500" : status === "error" ? "bg-red-500" : "animate-pulse bg-amber-400")}
           />
-          <span className="truncate">{backend.mode === "local" ? "Локально" : user}</span>
+          {user && backend.mode === "supabase" && <Avatar profile={user} className="size-6" />}
+          <span className="truncate">{user?.name}</span>
           {backend.mode === "supabase" && (
             <Button variant="ghost" size="icon-sm" onClick={signOut} aria-label="Выйти">
               <LogOut />

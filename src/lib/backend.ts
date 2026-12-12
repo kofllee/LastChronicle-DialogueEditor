@@ -33,9 +33,8 @@ export interface Bundle {
 
 export interface Backend {
   mode: "supabase" | "local";
-  session(): Promise<string | null>; // signed-in email
-  sendCode(email: string): Promise<string | null>; // emails a sign-in link and code; error text
-  verifyCode(email: string, code: string): Promise<string | null>; // error text
+  session(): Promise<EditorProfile | null>;
+  signIn(): Promise<void>;
   signOut(): Promise<void>;
   loadAll(): Promise<DocRow[]>;
   put(row: DocRow): Promise<void>;
@@ -49,13 +48,28 @@ export interface Backend {
   sendToUnreal(row: SnapshotRow, bundle: Bundle): Promise<void>;
   unrealStatus(): Promise<UnrealStatus>;
   // Who is in the editor now and which page they have open.
-  presence(user: string, onSync: (people: Presence[]) => void): (page: string) => void;
+  presence(user: EditorProfile, onSync: (people: Presence[]) => void): { track(page: string): void; close(): void };
 }
 
-export interface Presence {
-  user: string;
+export interface EditorProfile {
+  id: string;
+  name: string;
+  avatar: string | null;
+}
+
+export interface Presence extends EditorProfile {
   page: string;
   self: boolean;
+}
+
+function googleAvatar(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  try {
+    const url = new globalThis.URL(value);
+    return url.protocol === "https:" && /^lh\d+\.googleusercontent\.com$/.test(url.hostname) ? url.href : null;
+  } catch {
+    return null;
+  }
 }
 
 const URL = import.meta.env.VITE_SUPABASE_URL as string | undefined;
@@ -69,20 +83,24 @@ function supabaseBackend(sb: SupabaseClient): Backend {
   return {
     mode: "supabase",
     async session() {
-      const { data } = await sb.auth.getSession();
-      return data.session?.user.email ?? null;
+      const { data, error } = await sb.auth.getSession();
+      fail(error);
+      if (!data.session) return null;
+      const profile = await sb.rpc("editor_profile");
+      fail(profile.error);
+      if (!profile.data) {
+        await sb.auth.signOut({ scope: "local" });
+        throw new Error("У этого Google-аккаунта нет доступа к редактору.");
+      }
+      return { ...profile.data, avatar: googleAvatar(profile.data.avatar) } as EditorProfile;
     },
-    // No passwords: the letter has a link and a code. Only invited people (Authentication → Users) can sign in.
-    async sendCode(email) {
-      const { error } = await sb.auth.signInWithOtp({ email, options: { shouldCreateUser: false, emailRedirectTo: location.origin + location.pathname } });
-      if (!error) return null;
-      if (/signups? not allowed|not found/i.test(error.message)) return "Этой почты нет среди редакторов. Попросите приглашение.";
-      if (/rate|seconds/i.test(error.message)) return "Письма уходят не чаще раза в минуту, подождите немного.";
-      return error.message;
-    },
-    async verifyCode(email, code) {
-      const { error } = await sb.auth.verifyOtp({ email, token: code.trim(), type: "email" });
-      return error ? "Код не подошёл или устарел. Запросите новое письмо." : null;
+    async signIn() {
+      const redirectTo = location.origin + location.pathname + location.search;
+      const { error } = await sb.auth.signInWithOAuth({
+        provider: "google",
+        options: { redirectTo, queryParams: { prompt: "select_account" } },
+      });
+      fail(error);
     },
     async signOut() {
       await sb.auth.signOut();
@@ -115,17 +133,29 @@ function supabaseBackend(sb: SupabaseClient): Backend {
       return () => void sb.removeChannel(channel);
     },
     presence(user, onSync) {
-      const channel = sb.channel("presence", { config: { presence: { key: user } } });
+      const channel = sb.channel("dialogue-editors", { config: { private: true, presence: { key: user.id } } });
       let page = "";
+      let connected = false;
+      const publish = () => void channel.track({ page, name: user.name, avatar: user.avatar });
       channel
         .on("presence", { event: "sync" }, () => {
-          const state = channel.presenceState<{ page: string }>();
-          onSync(Object.entries(state).map(([u, metas]) => ({ user: u, page: metas.at(-1)?.page ?? "", self: u === user })));
+          const state = channel.presenceState<{ page?: string; name?: string; avatar?: string }>();
+          onSync(Object.entries(state).flatMap(([id, metas]) => {
+            const meta = metas.at(-1);
+            if (!meta || typeof meta.name !== "string") return [];
+            return [{ id, name: meta.name, avatar: googleAvatar(meta.avatar), page: meta.page ?? "", self: id === user.id }];
+          }));
         })
-        .subscribe((status) => status === "SUBSCRIBED" && void channel.track({ page }));
-      return (next) => {
-        page = next;
-        void channel.track({ page });
+        .subscribe((status) => {
+          connected = status === "SUBSCRIBED";
+          if (connected) publish();
+        });
+      return {
+        track(next) {
+          page = next;
+          if (connected) publish();
+        },
+        close: () => void sb.removeChannel(channel),
       };
     },
     async uploadImage(name, file) {
@@ -191,9 +221,8 @@ function localBackend(): Backend {
   const write = (d: Record<string, DocRow>) => localStorage.setItem(KEY_DOCS, JSON.stringify(d));
   return {
     mode: "local",
-    session: async () => "local",
-    sendCode: async () => null,
-    verifyCode: async () => null,
+    session: async () => ({ id: "local", name: "Локально", avatar: null }),
+    signIn: async () => {},
     signOut: async () => {},
     loadAll: async () => Object.values(docs()),
     async put(row) {
@@ -208,7 +237,7 @@ function localBackend(): Backend {
     },
     subscribe: () => () => {},
     presence(user, onSync) {
-      return (page) => onSync([{ user, page, self: true }]);
+      return { track: (page) => onSync([{ ...user, page, self: true }]), close: () => {} };
     },
     uploadImage: (_name, file) =>
       new Promise((resolve) => {

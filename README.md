@@ -14,10 +14,16 @@ npm run dev      # http://localhost:5180  (?local = browser storage, no login)
 
 ## Supabase (one-time)
 
-1. SQL Editor → run `supabase/schema.sql`.
-2. Authentication → Users → Add user → Send invitation for each editor (no passwords: sign-in is a link or code by email). Sign-ups stay off.
-   Authentication → URL Configuration: Site URL = the Pages address.
-3. `.env`: `VITE_SUPABASE_URL`, `VITE_SUPABASE_KEY` (publishable key).
+1. Create a Google OAuth web client and enable Google in Supabase Authentication → Sign In / Providers. Use the callback URL shown by Supabase. Enable new user sign-ups so editors can sign in with Google for the first time. Disable the Email provider if this project only uses Google login.
+2. In Authentication → URL Configuration, use the Pages URL as the Site URL and allow that URL as a redirect.
+3. In SQL Editor, run `supabase/schema.sql`. On an existing site, coordinate this with the Google-login deployment because the old email-only sessions will no longer have editor permissions.
+4. Add the exact Google email addresses of the owner and each editor to the allowlist using SQL Editor. The list starts empty. To revoke access, delete that email from the table.
+   ```sql
+   insert into public.editor_allowlist (email)
+   values (lower('owner@example.com')), (lower('editor@example.com'))
+   on conflict do nothing;
+   ```
+5. Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_KEY` (publishable key) for the build.
 
 ## Export to the game
 

@@ -1,6 +1,46 @@
 -- Last Chronicle dialogue editor: database schema.
 -- Run once in Supabase: SQL Editor -> New query -> paste this file -> Run. Safe to run again.
--- Access: only signed-in users (accounts are created by the project owner; sign-ups are off).
+-- Access: verified Google accounts in public.editor_allowlist. See README.md.
+
+begin;
+
+create table if not exists public.editor_allowlist (
+  email text primary key check (email = lower(trim(email)) and email <> '')
+);
+alter table public.editor_allowlist enable row level security;
+revoke all on public.editor_allowlist from anon, authenticated;
+
+-- Auth owns identities; the browser cannot supply the Google email or avatar used here.
+create or replace function public.editor_profile() returns jsonb
+language sql stable security definer set search_path = ''
+as $
+  select jsonb_build_object(
+    'id', i.user_id,
+    'name', coalesce(nullif(i.identity_data ->> 'full_name', ''), nullif(i.identity_data ->> 'name', ''), split_part(a.email, '@', 1)),
+    'avatar', coalesce(i.identity_data ->> 'avatar_url', i.identity_data ->> 'picture')
+  )
+  from auth.identities i
+  join public.editor_allowlist a on a.email = lower(i.identity_data ->> 'email')
+  where i.user_id = auth.uid()
+    and i.provider = 'google'
+    and i.identity_data ->> 'email_verified' = 'true'
+  limit 1
+$;
+revoke all on function public.editor_profile() from public, anon;
+grant execute on function public.editor_profile() to authenticated;
+
+create or replace function public.is_editor() returns boolean
+language sql stable security invoker set search_path = ''
+as $ select public.editor_profile() is not null $;
+revoke all on function public.is_editor() from public, anon;
+grant execute on function public.is_editor() to authenticated;
+
+drop policy if exists "editors read presence" on realtime.messages;
+drop policy if exists "editors publish presence" on realtime.messages;
+create policy "editors read presence" on realtime.messages for select to authenticated
+  using (extension = 'presence' and (select realtime.topic()) = 'dialogue-editors' and (select public.is_editor()));
+create policy "editors publish presence" on realtime.messages for insert to authenticated
+  with check (extension = 'presence' and (select realtime.topic()) = 'dialogue-editors' and (select public.is_editor()));
 
 -- One row per entity: character, concept, tile, flag, npc (dialogue of one character).
 create table if not exists public.docs (
@@ -36,16 +76,16 @@ alter table public.settings enable row level security;
 
 drop policy if exists "signed in read docs" on public.docs;
 drop policy if exists "signed in write docs" on public.docs;
-create policy "signed in read docs" on public.docs for select to authenticated using (true);
-create policy "signed in write docs" on public.docs for all to authenticated using (true) with check (true);
+create policy "signed in read docs" on public.docs for select to authenticated using ((select public.is_editor()));
+create policy "signed in write docs" on public.docs for all to authenticated using ((select public.is_editor())) with check ((select public.is_editor()));
 
 drop policy if exists "signed in read exports" on public.exports;
 drop policy if exists "signed in add exports" on public.exports;
-create policy "signed in read exports" on public.exports for select to authenticated using (true);
-create policy "signed in add exports" on public.exports for insert to authenticated with check (true);
+create policy "signed in read exports" on public.exports for select to authenticated using ((select public.is_editor()));
+create policy "signed in add exports" on public.exports for insert to authenticated with check ((select public.is_editor()));
 
 drop policy if exists "signed in read settings" on public.settings;
-create policy "signed in read settings" on public.settings for select to authenticated using (true);
+create policy "signed in read settings" on public.settings for select to authenticated using ((select public.is_editor()));
 
 grant select, insert, update, delete on public.docs to authenticated;
 grant select, insert on public.exports to authenticated;
@@ -79,11 +119,11 @@ do $$ begin
 exception when duplicate_object then null;
 end $$;
 
--- Concept icons (PNG). Private: signed-in users only.
+-- Concept icons (PNG). Private to allowed editors.
 insert into storage.buckets (id, name, public) values ('icons', 'icons', false) on conflict (id) do nothing;
 drop policy if exists "signed in icons" on storage.objects;
 create policy "signed in icons" on storage.objects for all to authenticated
-  using (bucket_id = 'icons') with check (bucket_id = 'icons');
+  using (bucket_id = 'icons' and (select public.is_editor())) with check (bucket_id = 'icons' and (select public.is_editor()));
 
 -- Snapshots: the whole project at one moment (Снимки page), to come back to or to send to Unreal.
 create table if not exists public.snapshots (
@@ -98,8 +138,8 @@ create table if not exists public.snapshots (
 alter table public.snapshots enable row level security;
 drop policy if exists "signed in read snapshots" on public.snapshots;
 drop policy if exists "signed in add snapshots" on public.snapshots;
-create policy "signed in read snapshots" on public.snapshots for select to authenticated using (true);
-create policy "signed in add snapshots" on public.snapshots for insert to authenticated with check (true);
+create policy "signed in read snapshots" on public.snapshots for select to authenticated using ((select public.is_editor()));
+create policy "signed in add snapshots" on public.snapshots for insert to authenticated with check ((select public.is_editor()));
 grant select, insert on public.snapshots to authenticated;
 revoke all on public.snapshots from anon;
 
@@ -112,7 +152,7 @@ create table if not exists public.unreal_link (
 );
 alter table public.unreal_link enable row level security;
 drop policy if exists "signed in unreal link" on public.unreal_link;
-create policy "signed in unreal link" on public.unreal_link for all to authenticated using (true) with check (true);
+create policy "signed in unreal link" on public.unreal_link for all to authenticated using ((select public.is_editor())) with check ((select public.is_editor()));
 grant select, insert, update on public.unreal_link to authenticated;
 revoke all on public.unreal_link from anon;
 
@@ -138,3 +178,5 @@ language sql security definer set search_path = public as $$
 $$;
 revoke all on function public.unreal_sent(text), public.unreal_imported(text, bigint) from public;
 grant execute on function public.unreal_sent(text), public.unreal_imported(text, bigint) to anon, authenticated;
+
+commit;
