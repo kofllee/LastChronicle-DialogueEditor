@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { fromText, toText } from "@/lib/dsl";
 import { type EventNode, type NpcDoc, type Project, ANY, PLAYER, newNpc, sorted, uid } from "@/lib/model";
-import { go } from "@/lib/route";
+import { go, useRoute } from "@/lib/route";
 import { useProject, useStore, useDeferredCommit } from "@/lib/store";
 import { useValidation } from "@/lib/validation";
 import { cn } from "@/lib/utils";
@@ -53,7 +53,10 @@ export function NpcPage({ npcId, highlight }: { npcId: string; highlight: string
   useEffect(() => {
     localStorage.setItem("lc-view", view);
   }, [view]);
+  const sideTarget = highlight?.startsWith("aside:");
   useEffect(() => {
+    if (sideTarget) { setOpen(true); return; }
+    if (highlight === "dialogue-text") { setView((v) => v === "graph" ? "both" : v); return; }
     if (highlight) setView((v) => (v === "text" ? "graph" : v));
   }, [highlight]);
 
@@ -99,7 +102,7 @@ export function NpcPage({ npcId, highlight }: { npcId: string; highlight: string
             view={view}
             split={split}
             onSplit={setSplit}
-            left={graphReady ? <DialogueGraph p={p} doc={doc} onChange={setEvents} onPositions={setPositions} problems={validation.byNode} highlight={highlight} /> : <div className="size-full bg-[var(--canvas)]" />}
+            left={graphReady ? <DialogueGraph p={p} doc={doc} onChange={setEvents} onPositions={setPositions} problems={validation.byNode} highlight={sideTarget || highlight === "dialogue-text" ? null : highlight} /> : <div className="size-full bg-[var(--canvas)]" />}
             right={<TextView p={p} doc={doc} onChange={setEvents} problems={validation.byNode} pending={validation.pending} />}
           />
         )}
@@ -183,10 +186,10 @@ const NpcAside = memo(function NpcAside({ npcId, player, onClose, p, knows, lear
             onChange={(learnable) => save({ ...current(), learnable: learnable as NpcDoc["learnable"] })}
           />
           <Section title="Поле" count={boards.length} onAdd={() => save({ ...current(), boards: [...current().boards, { id: uid(), board: "", condition: "" }] })}>
-            <Sortable items={boards} problems={problems} onChange={(boards) => save({ ...current(), boards })}
+            <Sortable section="Поле" items={boards} problems={problems} onChange={(boards) => save({ ...current(), boards })}
               render={(b) => (
                 <>
-                  <BoardEditor p={p} first={p.tiles[knows[0]?.tile ?? ""]} value={b.board} onChange={(board) => save({ ...current(), boards: current().boards.map((x) => (x.id === b.id ? { ...x, board } : x)) })} />
+                  <BoardEditor rowId={`aside:Поле:${b.id}`} p={p} first={p.tiles[knows[0]?.tile ?? ""]} value={b.board} onChange={(board) => save({ ...current(), boards: current().boards.map((x) => (x.id === b.id ? { ...x, board } : x)) })} />
                   <ConditionInput p={p} value={b.condition} onChange={(condition) => save({ ...current(), boards: current().boards.map((x) => (x.id === b.id ? { ...x, condition } : x)) })} />
                 </>
               )} />
@@ -271,8 +274,12 @@ function Resizer({ width, onChange }: { width: number; onChange: (w: number) => 
 
 function Section({ title, count, onAdd, action, children }: { title: string; count: number; onAdd: () => void; action?: React.ReactNode; children: React.ReactNode }) {
   const [open, setOpen] = useStored(`lc-section-${title}`, true);
+  const target = useRoute()[2];
+  useEffect(() => {
+    if (target?.startsWith("aside:" + title + ":")) setOpen(true);
+  }, [target, title]);
   return (
-    <section className="space-y-2">
+    <section data-editor-section={title} className="space-y-2">
       <div className="flex h-8 items-center gap-1">
         <button className="flex items-center gap-1.5 text-[13px] font-semibold uppercase tracking-wide text-stone-500 hover:text-stone-800" onClick={() => setOpen(!open)}>
           <ChevronRight className={cn("size-4 transition-transform", open && "rotate-90")} />
@@ -289,7 +296,7 @@ function Section({ title, count, onAdd, action, children }: { title: string; cou
 
 // Ordered list: the top row is checked first. Rows are dragged by the handle; the rail shows the direction.
 // Rows reorder by dragging the grip: the picked row lifts and tilts, the others slide out of its way.
-function Sortable<T extends { id: string }>({ items, problems, onChange, render }: { items: T[]; problems: Record<string, string[]>; onChange: (items: T[]) => void; render: (item: T) => React.ReactNode }) {
+function Sortable<T extends { id: string }>({ section, items, problems, onChange, render }: { section: string; items: T[]; problems: Record<string, string[]>; onChange: (items: T[]) => void; render: (item: T) => React.ReactNode }) {
   const rows = useRef<(HTMLDivElement | null)[]>([]);
   const [drag, setDrag] = useState<{ from: number; to: number; dy: number; heights: number[]; settling: boolean } | null>(null);
   const start = useRef(0);
@@ -326,6 +333,7 @@ function Sortable<T extends { id: string }>({ items, problems, onChange, render 
           return (
             <div
               key={item.id}
+              data-editor-row={`aside:${section}:${item.id}`}
               ref={(el) => { rows.current[i] = el; }}
               className={cn("relative py-1", picked && "z-20")}
               style={{
@@ -394,7 +402,7 @@ function TileRows({ title, p, rows, learn, problems, onChange, action }: { title
   const patch = (id: string, v: Partial<TileRowData>) => onChange(rows.map((r) => (r.id === id ? { ...r, ...v } : r)));
   return (
     <Section title={title} count={rows.length} action={action} onAdd={() => onChange([...rows, { id: uid(), tile: "", condition: "", ...(learn ? { from: PLAYER } : {}) }])}>
-      <Sortable items={rows} problems={problems} onChange={onChange}
+      <Sortable section={title} items={rows} problems={problems} onChange={onChange}
         render={(r) => (
           <>
             <div className="flex flex-wrap items-center gap-1 pr-6">

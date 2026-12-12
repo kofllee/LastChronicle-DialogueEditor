@@ -58,7 +58,7 @@ function centre(cells: boolean[][]): Start {
   return best;
 }
 
-export function BoardEditor({ value, onChange, p, first }: { value: string; onChange: (v: string) => void; p: Project; first?: Tile }) {
+export function BoardEditor({ rowId, value, onChange, p, first }: { rowId: string; value: string; onChange: (v: string) => void; p: Project; first?: Tile }) {
   const [open, setOpen] = useState(false);
   const b = parseBoard(value);
   const shown = b.start ?? centre(b.cells);
@@ -74,7 +74,7 @@ export function BoardEditor({ value, onChange, p, first }: { value: string; onCh
       </div>
       <Dialog open={open} onOpenChange={setOpen}>
         {/* The dialog hugs the grid: cells as big as the window allows, no empty margins around. */}
-        <DialogContent className="w-fit max-w-[95vw] min-w-[28rem] sm:max-w-[95vw]">
+        <DialogContent data-editor-row={rowId} data-editor-section="Поле" className="w-fit max-w-[95vw] min-w-[28rem] sm:max-w-[95vw]">
           <DialogHeader>
             <DialogTitle>Поле</DialogTitle>
           </DialogHeader>

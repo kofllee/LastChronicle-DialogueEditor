@@ -4,7 +4,7 @@ import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { autocompletion, startCompletion, type Completion, type CompletionContext } from "@codemirror/autocomplete";
 import { HighlightStyle, StreamLanguage, syntaxHighlighting } from "@codemirror/language";
 import { type Diagnostic as CmDiagnostic, forceLinting, linter, lintGutter } from "@codemirror/lint";
-import { EditorState, type Extension } from "@codemirror/state";
+import { Transaction, EditorState, type Extension } from "@codemirror/state";
 import { EditorView, keymap, placeholder as cmPlaceholder, tooltips } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import { basicSetup, minimalSetup } from "codemirror";
@@ -134,8 +134,16 @@ function useEditor(make: (onDoc: (s: string) => void) => Extension[], value: str
   }, deps);
   useEffect(() => {
     const v = view.current;
-    if (v && v.state.doc.toString() !== value && !v.hasFocus)
-      v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: value } });
+    if (v && v.state.doc.toString() !== value) {
+      const old = v.state.doc.toString();
+      let start = 0, tail = 0;
+      while (start < old.length && old[start] === value[start]) start++;
+      while (tail < Math.min(old.length, value.length) - start && old[old.length - tail - 1] === value[value.length - tail - 1]) tail++;
+      v.dispatch({
+        changes: { from: start, to: old.length - tail, insert: value.slice(start, value.length - tail) },
+        annotations: [Transaction.remote.of(true), Transaction.addToHistory.of(false)],
+      });
+    }
   }, [value]);
   return [host, view] as const;
 }
@@ -233,7 +241,7 @@ function ConditionEditor({ p, value, onChange, placeholder = "всегда", cla
         if (text.trim()) await loadEngine().catch(() => undefined);
         return conditionProblems(project.current, text).map((message) => ({ from: 0, to: text.length, severity: "error", message }));
       }, { delay: 300 }),
-      EditorView.updateListener.of((u) => u.docChanged && onDoc(u.state.doc.toString())),
+      EditorView.updateListener.of((u) => u.docChanged && !u.transactions.some((t) => t.annotation(Transaction.remote)) && onDoc(u.state.doc.toString())),
       EditorView.domEventHandlers({ blur: () => (commit.flush(), void setTimeout(() => done.current(), 0)), focus: () => void focused.current() }),
       EditorView.theme({
         "&": { fontSize: "0.8125rem" },
@@ -353,7 +361,7 @@ export function DialogueCode({ p, value, onChange, diagnostics, className }: { p
           },
         ],
       }),
-      EditorView.updateListener.of((u) => u.docChanged && onDoc(u.state.doc.toString())),
+      EditorView.updateListener.of((u) => u.docChanged && !u.transactions.some((t) => t.annotation(Transaction.remote)) && onDoc(u.state.doc.toString())),
       // Lists open by themselves after "if ", ", ", "time=", "flag:" … and after a tile event name.
       EditorView.updateListener.of((u) => {
         if (!u.docChanged || !u.transactions.some((t) => t.isUserEvent("input.type"))) return;
@@ -376,5 +384,5 @@ export function DialogueCode({ p, value, onChange, diagnostics, className }: { p
   useEffect(() => {
     if (view.current) forceLinting(view.current);
   }, [diagnostics, view]);
-  return <div ref={host} className={cn("h-full overflow-hidden", className)} />;
+  return <div data-editor-row="dialogue-text" ref={host} className={cn("h-full overflow-hidden", className)} />;
 }

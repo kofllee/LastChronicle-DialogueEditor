@@ -31,6 +31,7 @@ interface State {
   redo(): string | null;
   people: Presence[];
   setLocation(location: EditorLocation): void;
+  pointAt(pointer?: EditorLocation["pointer"]): void;
   selectGraphNode(page: string, row: string | null): void;
 }
 
@@ -115,8 +116,8 @@ export const useStore = create<State>((set, get) => {
           const value = get().project[kind][id];
           if (deleted || value === undefined) await backend.remove(kind, id);
           else await backend.put({ kind, id, data: value });
-          dirty.delete(key);
-          if (pending.size === 0) set({ status: "saved", error: "" });
+          if (!pending.has(key) && get().project[kind][id] === value) dirty.delete(key);
+          if (dirty.size === 0) set({ status: "saved", error: "" });
         } catch (e) {
           set({ status: "error", error: (e as Error).message });
         }
@@ -147,13 +148,14 @@ export const useStore = create<State>((set, get) => {
   };
 
   const apply = (row: DocRow, deleted: boolean) => {
-    if (dirty.has(`${row.kind}/${row.id}`)) return;
+    if (dirty.has(`${row.kind}/${row.id}`)) return false;
     set((s) => {
       const items = { ...s.project[row.kind] } as Record<string, unknown>;
       if (deleted) delete items[row.id];
       else items[row.id] = upgradeDoc(row.kind, row.data);
       return { project: { ...s.project, [row.kind]: items } };
     });
+    return true;
   };
 
   const load = async () => {
@@ -222,10 +224,15 @@ export const useStore = create<State>((set, get) => {
     rev: 0,
     canRedo: false,
     people: [],
+    pointAt(pointer) {
+      if (!pointer && !currentLocation.pointer) return;
+      currentLocation = { ...currentLocation, pointer };
+      presence?.track(currentLocation);
+    },
     setLocation(location) {
       if (graphSelection && graphSelection.page !== location.page) graphSelection = null;
       const fallback = !location.row && graphSelection ? { row: graphSelection.row, label: "Выделена нода" } : {};
-      currentLocation = { ...location, ...fallback };
+      currentLocation = { ...location, ...fallback, pointer: currentLocation.page === location.page ? currentLocation.pointer : undefined };
       presence?.track(currentLocation);
     },
     selectGraphNode(page, row) {

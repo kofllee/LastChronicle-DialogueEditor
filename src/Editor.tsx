@@ -4,7 +4,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { redo as cmRedo, undo as cmUndo } from "@codemirror/commands";
 import { EditorView } from "@codemirror/view";
-import { BookOpen, Boxes, Eye, EyeOff, Flag, LoaderCircle, LogOut, Monitor, Moon, Camera, Play, Shapes, Sun, Users } from "lucide-react";
+import { MousePointer2, BookOpen, Boxes, Eye, EyeOff, Flag, LoaderCircle, LogOut, Monitor, Moon, Camera, Play, Shapes, Sun, Users } from "lucide-react";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { type Theme, useSettings } from "@/lib/settings";
 import { Toaster } from "@/components/ui/sonner";
@@ -130,33 +130,75 @@ function Shell() {
     const area = main.current;
     if (!area) return;
     const trackFocus = (event: Event) => {
-      if (!(event.target instanceof HTMLElement)) return;
+      if (!(event.target instanceof Element) || (!area.contains(event.target) && !event.target.closest('[role="dialog"][data-editor-row]'))) return;
       const field = event.target.closest<HTMLElement>("input, textarea, select, [contenteditable='true']");
       const element = field ?? event.target;
       const row = element.closest<HTMLElement>("[data-editor-row]");
       const node = page === "npc" ? element.closest<HTMLElement>(".react-flow__node[data-id]") : null;
       const cell = element.closest<HTMLTableCellElement>("td");
-      const label = field?.getAttribute("aria-label") || field?.getAttribute("placeholder") || (cell?.closest("table")?.tHead?.rows[0]?.cells[cell.cellIndex]?.textContent?.trim());
+      const section = element.closest<HTMLElement>("[data-editor-section]")?.dataset.editorSection;
+      const label = section || field?.getAttribute("aria-label") || field?.getAttribute("placeholder") || (cell?.closest("table")?.tHead?.rows[0]?.cells[cell.cellIndex]?.textContent?.trim());
       const rowId = row?.dataset.editorRow ?? node?.dataset.id;
       const fields = node && field ? Array.from(node.querySelectorAll("input, textarea, select, button, [contenteditable='true']")) : [];
       const fieldIndex = field ? fields.indexOf(field) : -1;
-      const fieldKey = field?.dataset.editorField ?? (cell ? String(cell.cellIndex) : fieldIndex >= 0 ? "node-" + fieldIndex : undefined);
-      setLocation({ page: pageKey, row: rowId, field: fieldKey, label: rowId ? label || (node ? "Выделена нода" : undefined) : undefined, editing: event.type === "input" || event.type === "change" });
+      const code = row?.dataset.editorRow === "dialogue-text" ? EditorView.findFromDOM(element as HTMLElement) : null;
+      const caret = code?.state.selection.main.head;
+      const fieldKey = section ? "aside" : code ? "text" : field?.dataset.editorField ?? (cell ? String(cell.cellIndex) : fieldIndex >= 0 ? "node-" + fieldIndex : undefined);
+      setLocation({ page: pageKey, row: rowId, field: fieldKey, caret, label: code ? "Текст · строка " + code.state.doc.lineAt(caret!).number : rowId ? label || (node ? "Выделена нода" : undefined) : undefined, editing: event.type === "input" || event.type === "change" });
 
     };
-    area.addEventListener("focusin", trackFocus);
-    area.addEventListener("pointerdown", trackFocus);
-    area.addEventListener("input", trackFocus);
-    area.addEventListener("change", trackFocus);
+    let idle: ReturnType<typeof setTimeout> | undefined;
+    let frame = 0;
+    const clearPointer = () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(idle);
+      useStore.getState().pointAt();
+    };
+    const point = (event: PointerEvent) => {
+      const row = event.target instanceof Element && event.target.closest<HTMLElement>("[data-editor-row], .react-flow__node[data-id]");
+      const grid = event.target instanceof Element && event.target.closest<HTMLElement>("[data-editor-section] .inline-grid");
+      if (!row || row.dataset.editorRow === "dialogue-text") { clearPointer(); return; }
+      const id = row.dataset.editorRow ?? row.dataset.id;
+      if (!id) return;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const r = (grid || row).getBoundingClientRect();
+        if (!r.width || !r.height) return;
+        const x = (event.clientX - r.left) / r.width;
+        const y = (event.clientY - r.top) / r.height;
+        if (x < 0 || x > 1 || y < 0 || y > 1) return;
+        useStore.getState().pointAt({ row: grid ? "grid:" + id : id, x, y });
+        clearTimeout(idle);
+        idle = setTimeout(clearPointer, 4000);
+      });
+    };
+    const selection = () => {
+      const active = document.activeElement;
+      if (active && area.contains(active) && active.closest('[data-editor-row="dialogue-text"]'))
+        active.dispatchEvent(new Event("editor-caret", { bubbles: true }));
+    };
+    document.addEventListener("selectionchange", selection);
+    area.addEventListener("editor-caret", trackFocus);
+    document.addEventListener("pointermove", point, true);
+    area.addEventListener("pointerleave", clearPointer);
+    document.addEventListener("focusin", trackFocus, true);
+    document.addEventListener("pointerdown", trackFocus, true);
+    document.addEventListener("input", trackFocus, true);
+    document.addEventListener("change", trackFocus, true);
     const leave = (event: FocusEvent) => {
-      if (event.relatedTarget instanceof Node && !area.contains(event.relatedTarget)) setLocation({ page: pageKey });
+      if (event.relatedTarget instanceof Element && !event.relatedTarget.closest("[role=listbox], [role=dialog], [data-radix-popper-content-wrapper]") && !area.contains(event.relatedTarget)) setLocation({ page: pageKey });
     };
     area.addEventListener("focusout", leave);
     return () => {
-      area.removeEventListener("focusin", trackFocus);
-      area.removeEventListener("pointerdown", trackFocus);
-      area.removeEventListener("input", trackFocus);
-      area.removeEventListener("change", trackFocus);
+      clearPointer();
+      document.removeEventListener("selectionchange", selection);
+      area.removeEventListener("editor-caret", trackFocus);
+      document.removeEventListener("pointermove", point, true);
+      area.removeEventListener("pointerleave", clearPointer);
+      document.removeEventListener("focusin", trackFocus, true);
+      document.removeEventListener("pointerdown", trackFocus, true);
+      document.removeEventListener("input", trackFocus, true);
+      document.removeEventListener("change", trackFocus, true);
       area.removeEventListener("focusout", leave);
     };
   }, [page, pageKey, setLocation]);
@@ -169,7 +211,8 @@ function Shell() {
   const jumpToEditor = (peer: Presence) => {
     const path = peer.page.split("/");
     if (!["npc", "characters", "concepts", "tiles", "flags", "sim", "export", "guide"].includes(path[0])) return;
-    const destination = [...path, ...(peer.row ? [peer.row] : []), ...(peer.row && peer.field ? [peer.field] : [])];
+    const field = peer.row === "dialogue-text" && peer.caret !== undefined ? "text-" + peer.caret : peer.field;
+    const destination = [...path, ...(peer.row ? [peer.row] : []), ...(peer.row && field ? [field] : [])];
     if (peer.row && route.join("/") === destination.join("/")) {
       if (path[0] === "npc") {
         go(...path);
@@ -277,32 +320,56 @@ function Shell() {
 }
 
 function EditingBadges({ peers, page }: { peers: Presence[]; page: string }) {
-  const key = JSON.stringify(peers.filter((p) => p.page === page && p.row));
+  const key = JSON.stringify(peers.filter((p) => p.page === page && (p.row || p.pointer)));
   const graph = page.startsWith("npc/");
+  const [cursors, setCursors] = useState<{ peer: Presence; top: number; left: number; caret?: number }[]>([]);
   const [badges, setBadges] = useState<{ top: number; left: number; peers: Presence[] }[]>([]);
   useEffect(() => {
     const editors = JSON.parse(key) as Presence[];
-    if (!editors.length) { setBadges([]); return; }
+    if (!editors.length) { setBadges([]); setCursors([]); return; }
     let frame = 0;
     const position = () => {
       const groups = new Map<string, { top: number; left: number; peers: Presence[] }>();
+      const points: typeof cursors = [];
       for (const p of editors) {
-        const row = editorTarget(p.row!, undefined, graph);
-        const field = editorTarget(p.row!, p.field, graph);
+        const pointer = p.pointer;
+        if (!p.reconnecting && pointer && typeof pointer.row === "string" && pointer.x >= 0 && pointer.x <= 1 && pointer.y >= 0 && pointer.y <= 1) {
+          const grid = pointer.row.startsWith("grid:");
+          const anchor = editorTarget(grid ? pointer.row.slice(5) : pointer.row, undefined, graph);
+          const el = grid ? anchor?.querySelector<HTMLElement>(".inline-grid") : anchor;
+          if (el && !el.closest("[inert]") && el.getClientRects().length) {
+            const r = el.getBoundingClientRect();
+            const left = r.left + pointer.x * r.width, top = r.top + pointer.y * r.height;
+            if (el.contains(document.elementFromPoint(left, top))) points.push({ peer: p, left, top });
+          }
+        }
+        if (!p.row || (points.at(-1)?.peer === p && (pointer?.row === p.row || pointer?.row === "grid:" + p.row))) continue;
+        const row = editorTarget(p.row, undefined, graph);
+        const field = editorTarget(p.row, p.field, graph);
         const tab = p.field && row?.querySelector<HTMLElement>('[data-editor-language="' + CSS.escape(p.field) + '"]');
         const target = field !== row && field?.getClientRects().length ? field : tab || row;
-        if (!target?.getClientRects().length) continue;
-        const rect = target.getBoundingClientRect();
+        if (!target?.getClientRects().length || target.closest("[inert]")) continue;
+        if (document.querySelector('[role="dialog"][data-editor-row]') && !target.closest('[role="dialog"]')) continue;
+        let rect: Pick<DOMRect, "top" | "bottom" | "left" | "right"> = target.getBoundingClientRect();
+        if (p.row === "dialogue-text" && typeof p.caret === "number") {
+          const content = target.querySelector<HTMLElement>(".cm-content");
+          const view = content && EditorView.findFromDOM(content);
+          const pos = view?.coordsAtPos(Math.max(0, Math.min(p.caret, view.state.doc.length)));
+          if (!pos || pos.top < rect.top || pos.bottom > rect.bottom) continue;
+          rect = pos;
+          points.push({ peer: p, left: pos.left, top: pos.top, caret: pos.bottom - pos.top });
+        }
         if (rect.bottom < 0 || rect.top > innerHeight || rect.right < 0 || rect.left > innerWidth) continue;
-        const viewport = target.closest(".overflow-auto, .overflow-y-auto, .react-flow")?.getBoundingClientRect();
+        const viewport = target.closest("aside, .overflow-auto, .overflow-y-auto, .react-flow")?.getBoundingClientRect();
         if (viewport && (rect.bottom < viewport.top || rect.top > viewport.bottom || rect.right < viewport.left || rect.left > viewport.right)) continue;
-        const top = Math.max(0, Math.round(rect.top - 18));
+        const top = Math.max(viewport?.top ?? 0, Math.round(rect.top - 18));
         const left = Math.min(innerWidth - 120, Math.max(0, Math.round(rect.left)));
         const slot = top + ":" + left;
         const group = groups.get(slot);
         if (group) group.peers.push(p);
         else groups.set(slot, { top, left, peers: [p] });
       }
+      setCursors(points);
       setBadges([...groups.values()]);
     };
     const schedule = () => {
@@ -313,6 +380,8 @@ function EditingBadges({ peers, page }: { peers: Presence[]; page: string }) {
     const main = document.querySelector("main");
     const observer = new MutationObserver(schedule);
     if (main) observer.observe(main, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style", "hidden"] });
+    if (editors.some((p) => p.row?.startsWith("aside:Поле:") || p.pointer?.row.startsWith("grid:")))
+      observer.observe(document.body, { childList: true });
     window.addEventListener("scroll", schedule, true);
     window.addEventListener("resize", schedule);
     return () => {
@@ -322,8 +391,17 @@ function EditingBadges({ peers, page }: { peers: Presence[]; page: string }) {
       window.removeEventListener("resize", schedule);
     };
   }, [key, graph]);
-  return createPortal(badges.map((b) => (
-    <div key={b.top + ":" + b.left} className="pointer-events-none fixed z-40 flex max-w-[min(24rem,80vw)] flex-wrap gap-0.5"
+  return createPortal(<>
+    {cursors.map(({ peer, top, left, caret }) => (
+      <div key={peer.id + (caret ? "-caret" : "-mouse")} className="pointer-events-none fixed z-[55]" style={{ top, left, color: hue(peer.id) }}>
+        {caret ? <div className="w-0.5 bg-current" style={{ height: caret }} /> : <>
+          <MousePointer2 className="size-4 fill-current drop-shadow-sm" />
+          <span className="ml-3 block max-w-28 truncate rounded px-1.5 text-[10px] text-white" style={{ background: hue(peer.id) }}>{peer.name}</span>
+        </>}
+      </div>
+    ))}
+    {badges.map((b) => (
+    <div key={b.top + ":" + b.left} className="pointer-events-none fixed z-[55] flex max-w-[min(24rem,80vw)] flex-wrap gap-0.5"
       style={{ top: b.top, left: b.left }}>
       {b.peers.map((p) => (
         <span key={p.id} title={p.name + (p.editing ? " редактирует" : p.label === "Выделена нода" ? ": выделена нода" : " в фокусе")}
@@ -331,7 +409,7 @@ function EditingBadges({ peers, page }: { peers: Presence[]; page: string }) {
           style={{ background: hue(p.id), opacity: p.reconnecting ? 0.55 : 1 }}>{p.name}</span>
       ))}
     </div>
-  )), document.body);
+  ))}</>, document.body);
 }
 
 function EngineStatus() {

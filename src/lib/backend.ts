@@ -7,6 +7,7 @@ export interface DocRow {
   kind: Kind;
   id: string;
   data: unknown;
+  updated_at?: string;
 }
 
 // A snapshot: the whole project at one moment, to come back to or to send to Unreal.
@@ -39,7 +40,7 @@ export interface Backend {
   loadAll(): Promise<DocRow[]>;
   put(row: DocRow): Promise<void>;
   remove(kind: Kind, id: string): Promise<void>;
-  subscribe(onChange: (row: DocRow, deleted: boolean) => void): () => void;
+  subscribe(onChange: (row: DocRow, deleted: boolean) => boolean): () => void;
   uploadImage(name: string, file: Blob): Promise<string>;
   imageUrl(key: string): Promise<string>;
   snapshots(): Promise<SnapshotRow[]>;
@@ -64,6 +65,8 @@ export interface EditorLocation {
   field?: string;
   label?: string;
   editing?: boolean;
+  caret?: number;
+  pointer?: { row: string; x: number; y: number };
 }
 
 export interface Presence extends EditorProfile, EditorLocation {
@@ -85,6 +88,8 @@ const URL = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const KEY = import.meta.env.VITE_SUPABASE_KEY as string | undefined;
 
 function supabaseBackend(sb: SupabaseClient): Backend {
+  const versions = new Map<string, string>();
+  const docKey = (row: Pick<DocRow, "kind" | "id">) => row.kind + "/" + row.id;
   const urls = new Map<string, { url: string; until: number }>();
   const fail = (e: { message: string } | null) => {
     if (e) throw new Error(e.message);
@@ -117,10 +122,14 @@ function supabaseBackend(sb: SupabaseClient): Backend {
     async loadAll() {
       const rows: DocRow[] = [];
       for (let from = 0; ; from += 1000) {
-        const { data, error } = await sb.from("docs").select("kind,id,data").range(from, from + 999);
+        const { data, error } = await sb.from("docs").select("kind,id,data,updated_at").order("kind").order("id").range(from, from + 999);
         fail(error);
         rows.push(...(data as DocRow[]));
-        if (!data || data.length < 1000) return rows;
+        if (!data || data.length < 1000) {
+          versions.clear();
+          for (const row of rows) versions.set(docKey(row), row.updated_at!);
+          return rows;
+        }
       }
     },
     async put(row) {
@@ -130,16 +139,74 @@ function supabaseBackend(sb: SupabaseClient): Backend {
       fail((await sb.from("docs").delete().eq("kind", kind).eq("id", id)).error);
     },
     subscribe(onChange) {
+      let stopped = false;
+      let checking = false;
+      let revision = 0;
+      const accept = (row: DocRow, deleted: boolean) => {
+        if (stopped) return;
+        const key = docKey(row);
+        if (!deleted && row.updated_at && versions.get(key) === row.updated_at) return;
+        if (!onChange(row, deleted)) return;
+        if (deleted) versions.delete(key);
+        else if (row.updated_at) versions.set(key, row.updated_at);
+      };
+      // Postgres Changes does not replay updates missed while disconnected.
+      const reconcile = async () => {
+        if (checking || stopped || document.hidden) return;
+        checking = true;
+        const before = revision;
+        try {
+          const missing = new Set(versions.keys());
+          const changed = new Set<string>();
+          for (let from = 0; ; from += 1000) {
+            const { data, error } = await sb.from("docs").select("kind,id,updated_at").order("kind").order("id").range(from, from + 999);
+            if (error) throw error;
+            if (stopped || before !== revision) return;
+            for (const row of data) {
+              missing.delete(docKey(row));
+              if (versions.get(docKey(row)) !== row.updated_at) changed.add(row.id);
+            }
+            if (data.length < 1000) break;
+          }
+          for (const key of missing) {
+            const i = key.indexOf("/");
+            accept({ kind: key.slice(0, i) as Kind, id: key.slice(i + 1), data: null }, true);
+          }
+          const ids = [...changed];
+          for (let i = 0; i < ids.length; i += 40) {
+            const { data, error } = await sb.from("docs").select("kind,id,data,updated_at").in("id", ids.slice(i, i + 40));
+            if (error) throw error;
+            if (stopped || before !== revision) return;
+            for (const row of data) accept(row as DocRow, false);
+          }
+        } catch (error) {
+          console.warn("docs sync", error);
+        } finally {
+          checking = false;
+        }
+      };
       const channel = sb
         .channel("docs")
         .on("postgres_changes", { event: "*", schema: "public", table: "docs" }, (payload) => {
+          revision++;
           if (payload.eventType === "DELETE") {
             const old = payload.old as Partial<DocRow>;
-            if (old.kind && old.id) onChange({ kind: old.kind, id: old.id, data: null }, true);
-          } else onChange(payload.new as DocRow, false);
+            if (old.kind && old.id) accept({ kind: old.kind, id: old.id, data: null }, true);
+          } else accept(payload.new as DocRow, false);
         })
-        .subscribe();
-      return () => void sb.removeChannel(channel);
+        .subscribe((status) => {
+          if (status === "SUBSCRIBED") void reconcile();
+        });
+      const timer = setInterval(reconcile, 10000);
+      document.addEventListener("visibilitychange", reconcile);
+      window.addEventListener("online", reconcile);
+      return () => {
+        stopped = true;
+        clearInterval(timer);
+        document.removeEventListener("visibilitychange", reconcile);
+        window.removeEventListener("online", reconcile);
+        void sb.removeChannel(channel);
+      };
     },
     presence(user, onSync) {
       const createChannel = () => sb.channel("dialogue-editors", { config: { private: true, presence: { key: user.id } } });
@@ -214,8 +281,8 @@ function supabaseBackend(sb: SupabaseClient): Backend {
             const meta = metas.reduce<(typeof metas)[number] | undefined>((recent, item) =>
               !recent || (item.updatedAt ?? 0) >= (recent.updatedAt ?? 0) ? item : recent, undefined);
             if (!meta || typeof meta.name !== "string" || typeof meta.page !== "string") return [];
-            const { page, row, field, label, editing } = meta;
-            return [{ id, name: meta.name, avatar: googleAvatar(meta.avatar), page, row, field, label, editing, self: id === user.id }];
+            const { page, row, field, label, editing, caret, pointer } = meta;
+            return [{ id, name: meta.name, avatar: googleAvatar(meta.avatar), page, row, field, label, editing, caret, pointer, self: id === user.id }];
           }));
         })
         .subscribe((status, error) => {
@@ -252,7 +319,7 @@ function supabaseBackend(sb: SupabaseClient): Backend {
       return {
         track(next) {
           if (location.page === next.page && location.row === next.row && location.field === next.field &&
-              location.label === next.label && location.editing === next.editing) return;
+              location.label === next.label && location.editing === next.editing && location.pointer === next.pointer && location.caret === next.caret) return;
           if (location.page !== next.page || location.row !== next.row || location.field !== next.field || location.editing !== next.editing) updatedAt = Date.now();
           location = next;
           schedule();
