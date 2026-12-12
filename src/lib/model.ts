@@ -28,6 +28,7 @@ export interface Character {
   id: string; // game ID, e.g. Varen; Player is the Chronicler
   name: string;
   nameEn: string;
+  names?: Record<string, string>;
   color: string;
   order: number;
 }
@@ -36,9 +37,18 @@ export interface Concept {
   id: string; // internal
   name: string; // Russian, shown to the player
   nameEn: string; // English; its CamelCase form is the game concept ID
+  names?: Record<string, string>;
   icon: string; // texture asset name in the game, e.g. T_Concept_Moon
   image?: string; // uploaded PNG (storage key)
   order: number;
+}
+
+export function localizedName(entity: Character | Concept, language: string): string {
+  return language === "en" ? entity.nameEn : entity.names?.[language] ?? "";
+}
+
+export function withLocalizedName<T extends Character | Concept>(entity: T, language: string, value: string): T {
+  return language === "en" ? { ...entity, nameEn: value } : { ...entity, names: { ...entity.names, [language]: value } };
 }
 
 export interface Tile {

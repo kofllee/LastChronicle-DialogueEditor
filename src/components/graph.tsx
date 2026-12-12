@@ -1,3 +1,4 @@
+import { TranslationFields } from "@/components/language-tabs";
 import { isDark, useSettings } from "@/lib/settings";
 import { InGraph, PopupScale } from "@/lib/popup-scale";
 import { useDeferredCommit, useStore } from "@/lib/store";
@@ -12,6 +13,7 @@ import {
   type CondNode, type DialogueEvent, type EventNode, type GraphNode, type LinesNode, type NpcDoc, type Project, type Repeat,
   EVENTS, EVENT_LABEL, PLAYER, TILE_EVENTS, effectiveChances, isPool, newCond, newEvent, newLines, sorted, uid,
   LANGUAGE_NAME, type Line, languagesOf,
+
 } from "@/lib/model";
 import { ROOT, addChild, moveChild, rebalance, removeNode, setChances, setPool, spread, updateNode, wrapNode } from "@/lib/tree";
 import { cn } from "@/lib/utils";
@@ -141,6 +143,10 @@ function GraphInner({ p, doc, onChange, onPositions, problems, highlight = null 
   events.current = doc.events;
   const change = useCallback((fn: (e: EventNode[]) => EventNode[]) => onChange(fn(events.current)), [onChange]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selectGraphNode = useStore((state) => state.selectGraphNode);
+  useEffect(() => {
+    selectGraphNode("npc/" + doc.id, selectedId);
+  }, [doc.id, selectGraphNode, selectedId]);
   const laid = useMemo(() => layout(doc.events, sizes), [doc.events, sizes]);
   // Nodes are controlled: measured sizes and selection are kept here.
   const nodes = useMemo(
@@ -565,38 +571,11 @@ const LinesView = memo(function LinesView({ data, selected }: NodeProps<Flow>) {
 // Translations sit under the line as language tags: filled ones are solid, missing ones dashed.
 // A tag opens that language for editing; several can be open at once.
 function Translations({ line, langs, onChange }: { line: Line; langs: string[]; onChange: (tr: Record<string, string>) => void }) {
-  const [open, setOpen] = useState<string[]>([]);
-  if (!langs.length) return null;
   return (
-    <div className="mt-2 space-y-1">
-      <div className="flex flex-wrap gap-1 px-1">
-        {langs.map((lang) => {
-          const filled = !!line.tr[lang]?.trim();
-          const on = open.includes(lang);
-          return (
-            <button
-              key={lang}
-              title={filled ? line.tr[lang] : `Нет перевода: ${LANGUAGE_NAME[lang] ?? lang}`}
-              onClick={() => setOpen((o) => (on ? o.filter((x) => x !== lang) : [...o, lang]))}
-              className={cn(
-                "nodrag nopan rounded px-1.5 py-px text-[11px] font-semibold uppercase tracking-wide transition-colors",
-                filled ? "bg-stone-200 text-stone-700 hover:bg-stone-300" : "border border-dashed border-stone-300 text-stone-400 hover:border-stone-500 hover:text-stone-700",
-                on && "ring-2 ring-sky-400/60",
-              )}
-            >
-              {lang}
-            </button>
-          );
-        })}
-      </div>
-      {open.filter((lang) => langs.includes(lang)).map((lang) => (
-        <div key={lang} className="flex items-baseline gap-1.5 rounded-md border border-stone-200 bg-background px-1.5 py-1 animate-in fade-in-0 slide-in-from-top-1">
-          <span className="w-5 shrink-0 leading-none text-[11px] font-semibold uppercase text-stone-400">{lang}</span>
-          <AutoText value={line.tr[lang] ?? ""} placeholder={LANGUAGE_NAME[lang] ?? lang} className="text-xs text-stone-600"
-            onChange={(t) => onChange({ ...line.tr, [lang]: t })} />
-        </div>
-      ))}
-    </div>
+    <TranslationFields languages={langs} value={(lang) => line.tr[lang] ?? ""}>
+      {(lang) => <AutoText value={line.tr[lang] ?? ""} placeholder={LANGUAGE_NAME[lang] ?? lang} className="text-xs text-stone-600"
+        onChange={(text) => onChange({ ...line.tr, [lang]: text })} />}
+    </TranslationFields>
   );
 }
 

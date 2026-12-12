@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
 import { engine, type Issue } from "./engine";
 import { buildSheets } from "./export";
-import { type GraphNode, type Project, walk } from "./model";
+import { type GraphNode, type Project, languagesOf, localizedName, sorted, walk } from "./model";
 
 // Problems found by the export (graph shape) and by the game's own importer, mapped back to nodes and rows.
+type NameTarget = { page: "characters" | "concepts"; id: string; field: string };
+type EditorIssue = Issue & { node?: string; npc?: string; target?: NameTarget };
+
 export interface Validation {
   byNode: Record<string, string[]>;
-  issues: (Issue & { node?: string; npc?: string })[];
+  issues: EditorIssue[];
   summary: string;
   pending: boolean;
   failed: boolean;
@@ -126,11 +129,13 @@ export function useValidation(p: Project, enabled = true): Validation {
     const byNode: Record<string, string[]> = {};
     const add = (id: string | undefined, m: string) => id && (byNode[id] ??= []).push(m);
     for (const x of built.problems) add(x.node, x.message);
-    const issues = (result?.issues ?? [])
+    const issues: EditorIssue[] = (result?.issues ?? [])
       // The Player sheet is read by the game only after the starting-tiles import change; the warning is expected.
       .filter((i) => !(i.sheet === "Player" && /sheet is skipped/.test(i.message)))
       .map((i) => {
         const leaf = built.rows[i.sheet]?.[i.row];
+        const page = i.sheet === "Characters" ? "characters" : i.sheet === "Concepts" ? "concepts" : null;
+        if (page) return { ...i, message: translate(i.message), target: leaf ? { page, id: leaf, field: i.column } : undefined };
         const node = leaf && /Condition/i.test(i.column) ? conditionNode(p, i.sheet, leaf, i.message) : leaf;
         const message = translate(i.message);
         const lang = /^translation '(.+?)'/.exec(i.message)?.[1];
@@ -141,6 +146,23 @@ export function useValidation(p: Project, enabled = true): Validation {
       });
     for (const x of built.problems)
       issues.unshift({ severity: "error", sheet: x.npc, row: 0, column: "", message: x.message, node: x.node, npc: x.npc });
+    const locales = languagesOf(p).filter((lang) => lang !== "ru");
+    for (const page of ["characters", "concepts"] as const) {
+      const entries = page === "characters" ? sorted(p.characters) : sorted(p.concepts);
+      for (const [index, entry] of entries.entries()) {
+        if (!entry.name.trim()) continue;
+        for (const lang of locales) {
+          if (page === "concepts" && lang === "en") continue; // The importer reports the required game ID.
+          if (localizedName(entry, lang).trim()) continue;
+          const column = "Name_" + lang;
+          issues.push({
+            severity: "warning", sheet: page === "characters" ? "Characters" : "Concepts", row: index + 2, column,
+            message: "«" + entry.name + "»: нет перевода имени (" + lang + ")",
+            target: { page, id: entry.id, field: column },
+          });
+        }
+      }
+    }
     // Same problems as before keep the same object, so graph nodes do not re-render for nothing.
     const json = JSON.stringify(byNode);
     const stable = json === lastByNode.json ? lastByNode.value : (lastByNode = { json, value: byNode }).value;

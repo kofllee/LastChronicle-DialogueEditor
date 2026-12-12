@@ -166,7 +166,8 @@ export function ExportPage() {
                 {v.issues.map((i, k) => {
                   // Where the problem is: a node of a dialogue, or the list page of its sheet.
                   const page = SHEET_PAGE[i.sheet];
-                  const open = i.npc ? () => go("npc", i.npc!, i.node ?? "") : page ? () => go(page) : undefined;
+                  const target = i.target;
+                  const open = target ? () => go(target.page, target.id, target.field) : i.npc ? () => go("npc", i.npc!, i.node ?? "") : page ? () => go(page) : undefined;
                   return (
                     <div key={k} className="flex w-full items-start gap-3 px-4 py-2 text-sm">
                       {i.severity === "error" ? <XCircle className="mt-0.5 size-4 shrink-0 text-red-500" /> : <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-500" />}

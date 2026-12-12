@@ -48,17 +48,27 @@ export interface Backend {
   sendToUnreal(row: SnapshotRow, bundle: Bundle): Promise<void>;
   unrealStatus(): Promise<UnrealStatus>;
   // Who is in the editor now and which page they have open.
-  presence(user: EditorProfile, onSync: (people: Presence[]) => void): { track(page: string): void; close(): void };
+  presence(user: EditorProfile, onSync: (people: Presence[]) => void): { track(location: EditorLocation): void; close(): void };
 }
 
 export interface EditorProfile {
   id: string;
   name: string;
+  email?: string;
   avatar: string | null;
 }
 
-export interface Presence extends EditorProfile {
+export interface EditorLocation {
   page: string;
+  row?: string;
+  field?: string;
+  label?: string;
+  editing?: boolean;
+  watching?: string;
+}
+
+export interface Presence extends EditorProfile, EditorLocation {
+  reconnecting?: boolean;
   self: boolean;
 }
 
@@ -92,7 +102,7 @@ function supabaseBackend(sb: SupabaseClient): Backend {
         await sb.auth.signOut({ scope: "local" });
         throw new Error("У этого Google-аккаунта нет доступа к редактору.");
       }
-      return { ...profile.data, avatar: googleAvatar(profile.data.avatar) } as EditorProfile;
+      return { ...profile.data, email: data.session.user.email, avatar: googleAvatar(profile.data.avatar) } as EditorProfile;
     },
     async signIn() {
       const redirectTo = location.origin + location.pathname + location.search;
@@ -134,28 +144,81 @@ function supabaseBackend(sb: SupabaseClient): Backend {
     },
     presence(user, onSync) {
       const channel = sb.channel("dialogue-editors", { config: { private: true, presence: { key: user.id } } });
-      let page = "";
+      let location: EditorLocation = { page: "" };
+      let updatedAt = Date.now();
       let connected = false;
-      const publish = () => void channel.track({ page, name: user.name, avatar: user.avatar });
+      let latest: Presence[] = [];
+      const missing = new Map<string, { peer: Presence; expires: number }>();
+      let expiry: ReturnType<typeof setTimeout> | undefined;
+      let closed = false;
+      const emit = () => {
+        clearTimeout(expiry);
+        const now = Date.now();
+        for (const [id, entry] of missing) if (entry.expires <= now) missing.delete(id);
+        onSync([...latest, ...Array.from(missing.values(), ({ peer }) => ({ ...peer, reconnecting: true }))]);
+        if (missing.size) expiry = setTimeout(emit, Math.min(...Array.from(missing.values(), (entry) => entry.expires)) - now);
+      };
+      const sync = (next: Presence[]) => {
+        if (closed) return;
+        const active = new Set(next.map(({ id }) => id));
+        for (const peer of latest) {
+          if (!peer.self && !active.has(peer.id)) missing.set(peer.id, { peer, expires: Date.now() + 15_000 });
+        }
+        for (const id of active) missing.delete(id);
+        latest = next;
+        emit();
+      };
+      let pending: ReturnType<typeof setTimeout> | undefined;
+      let publishing = false;
+      let dirty = false;
+      const publish = async () => {
+        if (!connected || closed || publishing || !dirty) return;
+        publishing = true;
+        dirty = false;
+        try {
+          await channel.track({ ...location, updatedAt, name: user.name, avatar: user.avatar });
+        } catch (error) {
+          console.error("presence", error);
+        } finally {
+          publishing = false;
+          if (dirty && connected && !closed) void publish();
+        }
+      };
+      const schedule = () => {
+        dirty = true;
+        clearTimeout(pending);
+        pending = setTimeout(() => void publish(), 100);
+      };
       channel
         .on("presence", { event: "sync" }, () => {
-          const state = channel.presenceState<{ page?: string; name?: string; avatar?: string }>();
-          onSync(Object.entries(state).flatMap(([id, metas]) => {
-            const meta = metas.at(-1);
-            if (!meta || typeof meta.name !== "string") return [];
-            return [{ id, name: meta.name, avatar: googleAvatar(meta.avatar), page: meta.page ?? "", self: id === user.id }];
+          const state = channel.presenceState<EditorLocation & { updatedAt?: number; name?: string; avatar?: string }>();
+          sync(Object.entries(state).flatMap(([id, metas]) => {
+            const meta = metas.reduce<(typeof metas)[number] | undefined>((recent, item) =>
+              !recent || (item.updatedAt ?? 0) >= (recent.updatedAt ?? 0) ? item : recent, undefined);
+            if (!meta || typeof meta.name !== "string" || typeof meta.page !== "string") return [];
+            const { page, row, field, label, editing, watching } = meta;
+            return [{ id, name: meta.name, avatar: googleAvatar(meta.avatar), page, row, field, label, editing, watching, self: id === user.id }];
           }));
         })
         .subscribe((status) => {
           connected = status === "SUBSCRIBED";
-          if (connected) publish();
+          if (connected) schedule();
+          else sync([]);
         });
       return {
         track(next) {
-          page = next;
-          if (connected) publish();
+          if (location.page === next.page && location.row === next.row && location.field === next.field &&
+              location.label === next.label && location.editing === next.editing && location.watching === next.watching) return;
+          if (location.page !== next.page || location.row !== next.row || location.field !== next.field || location.editing !== next.editing) updatedAt = Date.now();
+          location = next;
+          schedule();
         },
-        close: () => void sb.removeChannel(channel),
+        close() {
+          closed = true;
+          clearTimeout(expiry);
+          clearTimeout(pending);
+          void sb.removeChannel(channel);
+        },
       };
     },
     async uploadImage(name, file) {
@@ -236,9 +299,7 @@ function localBackend(): Backend {
       write(d);
     },
     subscribe: () => () => {},
-    presence(user, onSync) {
-      return { track: (page) => onSync([{ ...user, page, self: true }]), close: () => {} };
-    },
+    presence: () => ({ track: () => {}, close: () => {} }),
     uploadImage: (_name, file) =>
       new Promise((resolve) => {
         const r = new FileReader();

@@ -4,9 +4,11 @@ import { useRef, useState } from "react";
 import { ImageUp, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { ConceptIcon, PageHeader } from "@/components/common";
+import { TranslationFields } from "@/components/language-tabs";
+import { useRoute } from "@/lib/route";
 import { Button } from "@/components/ui/button";
 import { backend } from "@/lib/backend";
-import { type Concept, conceptGameId, nextOrder, sorted, uid } from "@/lib/model";
+import { type Concept, LANGUAGE_NAME, conceptGameId, languagesOf, localizedName, nextOrder, sorted, uid, withLocalizedName } from "@/lib/model";
 import { useProject, useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { AddButton, Cell, duplicates } from "./lists";
@@ -22,8 +24,10 @@ async function toPng(file: File): Promise<Blob> {
 
 export function ConceptsPage() {
   const p = useProject();
+  const [, target, field] = useRoute();
   const { set, update, remove } = useStore();
   const list = sorted(p.concepts);
+  const langs = ["en", ...languagesOf(p).filter((lang) => lang !== "en" && lang !== "ru")];
   const dupNames = duplicates(list.map((c) => c.name));
   const dupIds = duplicates(list.map(conceptGameId));
 
@@ -43,9 +47,11 @@ export function ConceptsPage() {
             <ConceptCard
               key={c.id}
               concept={c}
+              languages={langs}
+              reveal={target === c.id && field?.startsWith("Name_") ? field.slice(5) : undefined}
               dupName={dupNames.has(c.name.trim().toLowerCase())}
               dupId={dupIds.has(conceptGameId(c).toLowerCase())}
-              onChange={(next) => update("concepts", c.id, () => next)}
+              onChange={(change) => update("concepts", c.id, change)}
               onRemove={() => {
                 const used = Object.values(p.tiles).filter((t) => t.a === c.id || t.b === c.id).length;
                 if (used) return toast.error(`Концепт есть в ${used} фишк${used === 1 ? "е" : "ах"}`);
@@ -59,7 +65,7 @@ export function ConceptsPage() {
   );
 }
 
-function ConceptCard({ concept: c, dupName, dupId, onChange, onRemove }: { concept: Concept; dupName: boolean; dupId: boolean; onChange: (c: Concept) => void; onRemove: () => void }) {
+function ConceptCard({ concept: c, languages, reveal, dupName, dupId, onChange, onRemove }: { concept: Concept; languages: string[]; reveal?: string; dupName: boolean; dupId: boolean; onChange: (change: (c: Concept) => Concept) => void; onRemove: () => void }) {
   const file = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
   const gameId = conceptGameId(c);
@@ -68,7 +74,7 @@ function ConceptCard({ concept: c, dupName, dupId, onChange, onRemove }: { conce
     if (!f || !f.type.startsWith("image/")) return;
     try {
       const key = await backend.uploadImage(gameId || "concept", await toPng(f));
-      onChange({ ...c, image: key, icon: c.icon || `T_Concept_${gameId}` });
+      onChange((current) => ({ ...current, image: key, icon: current.icon || `T_Concept_${conceptGameId(current)}` }));
     } catch (e) {
       toast.error(`Не удалось загрузить: ${(e as Error).message}`);
     }
@@ -76,11 +82,12 @@ function ConceptCard({ concept: c, dupName, dupId, onChange, onRemove }: { conce
 
   return (
     <div
+      data-editor-row={c.id}
       onContextMenu={(e) =>
         openMenu(e, [
           { label: "Копировать ID", icon: <Copy />, onSelect: () => navigator.clipboard.writeText(gameId) },
           { label: "Загрузить иконку", icon: <ImageUp />, onSelect: () => file.current?.click() },
-          ...(c.image ? [{ label: "Убрать иконку", icon: <ImageOff />, onSelect: () => onChange({ ...c, image: "" }) }] : []),
+          ...(c.image ? [{ label: "Убрать иконку", icon: <ImageOff />, onSelect: () => onChange((current) => ({ ...current, image: "" })) }] : []),
           { label: "Удалить", icon: <Trash2 />, danger: true, onSelect: onRemove },
         ])
       }
@@ -101,9 +108,16 @@ function ConceptCard({ concept: c, dupName, dupId, onChange, onRemove }: { conce
       </button>
       <input ref={file} type="file" accept="image/*" hidden onChange={(e) => upload(e.target.files?.[0])} />
       <div className="flex min-w-0 flex-1 flex-col">
-        <Cell value={c.name} placeholder="Слово" className="h-7 font-medium" invalid={dupName} onChange={(v) => onChange({ ...c, name: v })} />
-        <Cell value={c.nameEn} placeholder="English (ID в игре)" className="h-7 text-stone-600" invalid={dupId || !gameId} onChange={(v) => onChange({ ...c, nameEn: v })} />
-        <Cell mono value={c.icon} placeholder={`T_Concept_${gameId}`} className="h-7 text-xs text-stone-500" onChange={(v) => onChange({ ...c, icon: v })} />
+        <Cell field="Name" value={c.name} placeholder="Слово" className="h-7 font-medium" invalid={dupName} onChange={(v) => onChange((current) => ({ ...current, name: v }))} />
+        <TranslationFields languages={languages} reveal={reveal} value={(lang) => localizedName(c, lang)}>
+          {(lang) => (
+            <Cell field={"Name_" + lang} label={LANGUAGE_NAME[lang] ?? lang} value={localizedName(c, lang)}
+              placeholder={lang === "en" ? "English (ID в игре)" : LANGUAGE_NAME[lang] ?? lang.toUpperCase()}
+              invalid={lang === "en" && (dupId || !gameId)} className="h-6 text-xs"
+              onChange={(value) => onChange((current) => withLocalizedName(current, lang, value))} />
+          )}
+        </TranslationFields>
+        <Cell field="Icon" mono value={c.icon} placeholder={`T_Concept_${gameId}`} className="h-7 text-xs text-stone-500" onChange={(v) => onChange((current) => ({ ...current, icon: v }))} />
       </div>
       <Button variant="ghost" size="icon-sm" className="absolute top-1.5 right-1.5 text-stone-400 opacity-0 group-hover:opacity-100 hover:text-destructive" onClick={onRemove} aria-label="Удалить">
         <Trash2 />

@@ -1,6 +1,6 @@
 import {
   type EventNode, type GraphNode, type Line, type Project, type Repeat,
-  PLAYER, characterName, isPool, languagesOf, sorted, tileLabel,
+  PLAYER, characterName, isPool, languagesOf, localizedName, sorted, tileLabel,
 } from "./model";
 
 // Builds the sheets the game importer reads (DialogueImport.cs): Characters, Concepts, Tiles, Flags,
@@ -108,8 +108,13 @@ export function buildSheets(p: Project): ExportResult {
   const tl = (id: string) => tileLabel(p, p.tiles[id]);
   const langs = languagesOf(p);
 
-  sheets.Characters = csv([["ID", "Name", "Name_en"], ...characters.map((c) => [c.id, c.name, c.nameEn])]);
-  sheets.Concepts = csv([["Name", "Name_en", "Icon"], ...sorted(p.concepts).map((c) => [c.name, c.nameEn, c.icon])]);
+  const concepts = sorted(p.concepts);
+  const nameLanguages = ["en", ...langs.filter((lang) => lang !== "en" && lang !== "ru")];
+  const translatedColumns = nameLanguages.map((lang) => "Name_" + lang);
+  sheets.Characters = csv([["ID", "Name", ...translatedColumns], ...characters.map((c) => [c.id, c.name, ...nameLanguages.map((lang) => localizedName(c, lang))])]);
+  sheets.Concepts = csv([["Name", ...translatedColumns, "Icon"], ...concepts.map((c) => [c.name, ...nameLanguages.map((lang) => localizedName(c, lang)), c.icon])]);
+  rows.Characters = Object.fromEntries(characters.map((c, i) => [i + 2, c.id]));
+  rows.Concepts = Object.fromEntries(concepts.map((c, i) => [i + 2, c.id]));
   sheets.Tiles = csv([
     ["A", "B", "Note"],
     ...sorted(p.tiles).map((t) => [p.concepts[t.a]?.name ?? "", p.concepts[t.b]?.name ?? "", t.note]),

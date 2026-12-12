@@ -4,6 +4,23 @@ import {
   PLAYER, emptyProject, newNpc, uid,
 } from "./model";
 
+function translationColumns(csv: string | undefined, key: string, base: string): string[] {
+  if (!csv) return [];
+  const header = parseCsv(csv).find((row) => row.some((value) => value.trim().toLowerCase() === key));
+  const pattern = new RegExp("^" + base + "[ _]([a-z]{2}(?:-[a-z]{2,4})?)$", "i");
+  return (header ?? []).flatMap((value) => {
+    const lang = pattern.exec(value.trim())?.[1].toLowerCase();
+    return lang && lang !== "ru" ? [lang] : [];
+  });
+}
+
+function importedNames(values: Record<string, string> | undefined, languages: string[]) {
+  return Object.fromEntries(languages.flatMap((lang) => {
+    const value = values?.["Name_" + lang];
+    return value ? [[lang, value]] : [];
+  }));
+}
+
 // Loads the old narrative spreadsheet (CSV sheets, as the game importer reads them) into the editor.
 // The game's importer parses it (engine.parse), then dialogue groups are turned back into graphs.
 
@@ -17,7 +34,8 @@ function extraColumns(csv: string | undefined, key: string, columns: string[]) {
   const norm = (s: string) => s.trim().toLowerCase();
   const header = rows.findIndex((r) => r.map(norm).includes(norm(key)));
   if (header < 0) return result;
-  const idx = (c: string) => rows[header].map(norm).indexOf(norm(c));
+  const columnsInFile = rows[header].map((value) => norm(value).replace(/^name (?=[a-z]{2}(?:-[a-z]{2,4})?$)/, "name_"));
+  const idx = (c: string) => columnsInFile.indexOf(norm(c));
   for (const r of rows.slice(header + 1)) {
     if (r.every((v) => !v.trim())) break;
     const k = r[idx(key)]?.trim();
@@ -50,9 +68,16 @@ export async function projectFromSheets(sheets: Record<string, string>): Promise
   const parsed = await engine.parse(sheets);
   const p = emptyProject();
 
-  const chars = extraColumns(sheets.Characters, "ID", ["Color"]);
+  const characterLanguages = translationColumns(sheets.Characters, "id", "Name").filter((lang) => lang !== "en");
+  const conceptLanguages = translationColumns(sheets.Concepts, "name", "Name").filter((lang) => lang !== "en");
+  const languages = [...new Set(["en", ...characterLanguages, ...conceptLanguages,
+    ...parsed.npcs.flatMap(({ id }) => translationColumns(sheets[id], "text", "Text")),
+  ])];
+  p.meta.project = { id: "project", languages };
+  const chars = extraColumns(sheets.Characters, "ID", ["Color", ...characterLanguages.map((lang) => "Name_" + lang)]);
+  const concepts = extraColumns(sheets.Concepts, "Name", conceptLanguages.map((lang) => "Name_" + lang));
   parsed.npcs.forEach((n, i) => {
-    p.characters[n.id] = { id: n.id, name: n.name, nameEn: n.nameEn, color: chars.get(n.id)?.Color || PALETTE[i % PALETTE.length], order: i };
+    p.characters[n.id] = { id: n.id, name: n.name, nameEn: n.nameEn, names: importedNames(chars.get(n.id), characterLanguages), color: chars.get(n.id)?.Color || PALETTE[i % PALETTE.length], order: i };
     p.npcs[n.id] = newNpc(n.id);
   });
 
@@ -60,7 +85,7 @@ export async function projectFromSheets(sheets: Record<string, string>): Promise
   parsed.concepts.forEach((c, i) => {
     const id = uid();
     conceptByGameId.set(c.id, id);
-    p.concepts[id] = { id, name: c.name, nameEn: c.nameEn, icon: c.icon, order: i };
+    p.concepts[id] = { id, name: c.name, nameEn: c.nameEn, names: importedNames(concepts.get(c.name), conceptLanguages), icon: c.icon, order: i };
   });
 
   const notes = extraColumns(sheets.Tiles, "A", ["B", "Note"]);

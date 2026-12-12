@@ -2,11 +2,12 @@ import { useEffect, useState } from "react";
 import { Copy, MessageSquareText, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/common";
+import { LanguageTabs } from "@/components/language-tabs";
 import { Button } from "@/components/ui/button";
-import { type Character, type EventNode, type GraphNode, type NpcDoc, PLAYER, newNpc, nextOrder, sorted } from "@/lib/model";
-import { href } from "@/lib/route";
+import { type Character, type EventNode, type GraphNode, type NpcDoc, PLAYER, languagesOf, localizedName, newNpc, nextOrder, sorted, withLocalizedName } from "@/lib/model";
+import { href, useRoute } from "@/lib/route";
 import { useProject, useStore } from "@/lib/store";
-import { AddButton, Cell, ListTable, RemoveButton, duplicates } from "./lists";
+import { AddButton, Cell, ListTable, RemoveButton, duplicates, useLocal } from "./lists";
 
 const PALETTE = ["#D5E5FB", "#F8D7D7", "#D6F0D8", "#FCE2CC", "#E8DAF5", "#FCEFC2", "#DCDDF7", "#F8D9E8", "#E3E5E8"];
 
@@ -14,6 +15,15 @@ export function CharactersPage() {
   const p = useProject();
   const { set, update, remove } = useStore();
   const list = sorted(p.characters);
+  const langs = ["en", ...languagesOf(p).filter((lang) => lang !== "en" && lang !== "ru")];
+  const [, , field] = useRoute();
+  const [visible, setVisible] = useLocal<string[]>("lc-characters-language-columns", ["en"]);
+  useEffect(() => {
+    const lang = field?.startsWith("Name_") ? field.slice(5) : null;
+    if (lang) setVisible((list) => list.includes(lang) ? list : [...list, lang]);
+  }, [field, setVisible]);
+  const toggleLanguage = (lang: string) => setVisible((list) =>
+    list.includes(lang) ? list.filter((item) => item !== lang) : [...list, lang]);
   const dupNames = duplicates(list.map((c) => c.name));
 
   // The ID is the document key: renaming moves the character and its dialogue.
@@ -53,6 +63,8 @@ export function CharactersPage() {
   return (
     <>
       <PageHeader title="Персонажи">
+        <LanguageTabs languages={langs} active={visible} onToggle={toggleLanguage} className="gap-2.5 px-0.5"
+          filled={(lang) => list.some((c) => c.name.trim()) && list.every((c) => !c.name.trim() || localizedName(c, lang).trim() !== "")} />
         <AddButton onClick={add}>Персонаж</AddButton>
       </PageHeader>
       <ListTable
@@ -62,7 +74,7 @@ export function CharactersPage() {
           { label: "", width: 48, fixed: true },
           { label: "ID", width: 192, sort: (c) => c.id },
           { label: "Имя", width: 240, sort: (c) => c.name },
-          { label: "Имя (en)", width: 240, sort: (c) => c.nameEn },
+          ...langs.map((lang) => ({ label: "Имя (" + lang + ")", width: lang === "en" ? 240 : 210, hidden: !visible.includes(lang), sort: (c: Character) => localizedName(c, lang) })),
           { label: "", width: 48, fixed: true },
         ]}
         menu={(c) => [
@@ -81,8 +93,11 @@ export function CharactersPage() {
                 <IdCell id={c.id} onCommit={(v) => rename(c.id, v)} />
               )}
             </td>
-            <td><Cell value={c.name} placeholder="Имя над репликой" invalid={dupNames.has(c.name.trim().toLowerCase())} onChange={(v) => update("characters", c.id, (x) => ({ ...x, name: v }))} /></td>
-            <td><Cell value={c.nameEn} placeholder="Name" onChange={(v) => update("characters", c.id, (x) => ({ ...x, nameEn: v }))} /></td>
+            <td><Cell field="Name" value={c.name} placeholder="Имя над репликой" invalid={dupNames.has(c.name.trim().toLowerCase())} onChange={(v) => update("characters", c.id, (x) => ({ ...x, name: v }))} /></td>
+            {langs.map((lang) => (
+              <td key={lang} hidden={!visible.includes(lang)}><Cell field={"Name_" + lang} label={"Имя (" + lang + ")"} value={localizedName(c, lang)}
+                onChange={(value) => update("characters", c.id, (current) => withLocalizedName(current, lang, value))} /></td>
+            ))}
             <td>
               <Button variant="ghost" size="icon-sm" asChild aria-label="Диалоги">
                 <a href={href("npc", c.id)}><MessageSquareText /></a>

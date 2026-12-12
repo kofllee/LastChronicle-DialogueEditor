@@ -1,19 +1,22 @@
 import { DragNumber } from "@/components/drag-number";
 import { announce } from "@/components/common";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { redo as cmRedo, undo as cmUndo } from "@codemirror/commands";
 import { EditorView } from "@codemirror/view";
-import { BookOpen, Boxes, Flag, LoaderCircle, LogOut, Monitor, Moon, Camera, Play, Shapes, Sun, Users } from "lucide-react";
+import { BookOpen, Boxes, Eye, EyeOff, Flag, LoaderCircle, LogOut, Monitor, Moon, Camera, Play, Shapes, Sun, Users } from "lucide-react";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { type Theme, useSettings } from "@/lib/settings";
 import { Toaster } from "@/components/ui/sonner";
 import { ContextMenuHost } from "@/components/context-menu";
 import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { editorTarget, focusEditorRow } from "@/lib/editor-focus";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { type EditorProfile, type Presence, backend } from "@/lib/backend";
 import { useEngineStatus } from "@/lib/engine";
 import { LANGUAGE_NAME, PLAYER, languagesOf, sorted } from "@/lib/model";
-import { href, useRoute } from "@/lib/route";
+import { go, href, useRoute } from "@/lib/route";
 import { useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 const CharactersPage = lazy(() => import("@/pages/characters").then((m) => ({ default: m.CharactersPage })));
@@ -40,7 +43,7 @@ function Avatar({ profile, className }: { profile: EditorProfile; className?: st
   const [failed, setFailed] = useState<string | null>(null);
   return (
     <span title={profile.name} className={cn("relative flex shrink-0 items-center justify-center overflow-hidden rounded-full text-[10px] font-semibold uppercase text-white", className)} style={{ background: hue(profile.id) }}>
-      {profile.name[0]}
+      {profile.name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join("")}
       {profile.avatar && profile.avatar !== failed && (
         <img src={profile.avatar} alt="" referrerPolicy="no-referrer" onError={() => setFailed(profile.avatar)} className="absolute inset-0 size-full object-cover" />
       )}
@@ -48,18 +51,54 @@ function Avatar({ profile, className }: { profile: EditorProfile; className?: st
   );
 }
 
-function Faces({ people }: { people: Presence[] }) {
+function OnlineEditors({ people, project, onJump, showBadges, onShowBadges }: {
+  people: Presence[];
+  project: Parameters<typeof pageName>[0];
+  onJump: (p: Presence) => void;
+  showBadges: boolean;
+  onShowBadges: (value: boolean) => void;
+}) {
+  const watch = useStore((s) => s.watchEditor);
+  useEffect(() => () => watch(), [watch]);
+  const hover = (p: Presence) => ({ onPointerEnter: () => { if (!p.self) watch(p.id); }, onPointerLeave: () => watch(), onBlur: () => watch() });
+  const [open, setOpen] = useState(false);
   if (!people.length) return null;
+  const location = (p: Presence) => [p.self && "Вы", pageName(project, p.page), p.label, p.reconnecting && "Связь восстанавливается"].filter(Boolean).join(", ");
+  const jump = (p: Presence) => { watch(); setOpen(false); if (!p.self) onJump(p); };
   return (
-    <span className="ml-auto flex -space-x-1">
-      {people.slice(0, 3).map((x) => <Avatar key={x.id} profile={x} className="size-4.5 border border-background" />)}
-    </span>
+    <div className="flex shrink-0 items-center gap-1.5 border-t px-3 py-3" aria-label="Редакторы онлайн">
+      {people.slice(0, 3).map((p) => (
+        <button key={p.id} type="button" {...hover(p)} aria-label={p.name + " — " + location(p)} title={p.name + " — " + location(p)} onClick={() => jump(p)}
+          className={cn("rounded-full outline-offset-2 hover:ring-2 hover:ring-ring focus-visible:outline focus-visible:outline-ring", p.reconnecting && "opacity-60")}>
+          <Avatar profile={p} className="size-7 border border-border" />
+        </button>
+      ))}
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
+          <Button variant="outline" size="icon-sm" className="size-7 rounded-full text-[11px]" aria-label="Все редакторы онлайн">{people.length > 3 ? "+" + (people.length - 3) : <Users className="size-3" />}</Button>
+        </PopoverTrigger>
+        <PopoverContent side="top" align="start" className="w-72 space-y-0.5 p-1.5">
+          {people.map((p) => (
+            <button key={p.id} type="button" {...hover(p)} onClick={() => jump(p)} className="flex w-full items-center gap-2 rounded-md p-2 text-left hover:bg-accent focus-visible:bg-accent">
+              <Avatar profile={p} className={cn("size-7", p.reconnecting && "opacity-60")} />
+              <span className="min-w-0"><span className="block truncate text-sm">{p.name}</span><span className="block truncate text-xs text-muted-foreground">{location(p)}</span></span>
+            </button>
+          ))}
+        </PopoverContent>
+      </Popover>
+      <Button variant="ghost" size="icon-xs" className="ml-auto size-7 shrink-0 text-muted-foreground"
+        aria-label="Плашки редактирования" aria-pressed={showBadges}
+        title={showBadges ? "Скрыть плашки редактирования" : "Показать плашки редактирования"}
+        onClick={() => onShowBadges(!showBadges)}>
+        {showBadges ? <Eye className="size-4" /> : <EyeOff className="size-4" />}
+      </Button>
+    </div>
   );
 }
 
 const hue = (s: string) => `hsl(${[...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7)} 55% 50%)`;
 
-function NavLink({ to, icon: Icon, label, active, color, people = [] }: { to: string; icon?: typeof Users; label: string; active: boolean; color?: string; people?: Presence[] }) {
+function NavLink({ to, icon: Icon, label, active, color }: { to: string; icon?: typeof Users; label: string; active: boolean; color?: string }) {
   return (
     <a
       href={to}
@@ -70,7 +109,6 @@ function NavLink({ to, icon: Icon, label, active, color, people = [] }: { to: st
     >
       {Icon ? <Icon className="size-4 opacity-70" /> : <span className="ml-1 size-2.5 rounded-full" style={{ background: color }} />}
       <span className="truncate">{label}</span>
-      <Faces people={people} />
     </a>
   );
 }
@@ -82,9 +120,66 @@ function Shell() {
   const characters = sorted(project.characters);
   const firstNpc = characters.find((c) => c.id !== PLAYER)?.id ?? PLAYER;
   const npc = page === "npc" ? route[1] || firstNpc : "";
-  const { undo, redo, setPage, people } = useStore();
+  const { undo, redo, setLocation, people } = useStore();
+  const main = useRef<HTMLElement>(null);
+  const [showBadges, setShowBadges] = useState(() => localStorage.getItem("lc-presence-badges") !== "off");
+  const updateBadges = (value: boolean) => {
+    localStorage.setItem("lc-presence-badges", value ? "on" : "off");
+    setShowBadges(value);
+  };
   const pageKey = page === "npc" ? `npc/${npc}` : page;
-  useEffect(() => setPage(pageKey), [pageKey, setPage]);
+  useEffect(() => {
+    setLocation({ page: pageKey });
+    const area = main.current;
+    if (!area) return;
+    const trackFocus = (event: Event) => {
+      if (!(event.target instanceof HTMLElement)) return;
+      const field = event.target.closest<HTMLElement>("input, textarea, select, [contenteditable='true']");
+      const element = field ?? event.target;
+      const row = element.closest<HTMLElement>("[data-editor-row]");
+      const node = page === "npc" ? element.closest<HTMLElement>(".react-flow__node[data-id]") : null;
+      const cell = element.closest<HTMLTableCellElement>("td");
+      const label = field?.getAttribute("aria-label") || field?.getAttribute("placeholder") || (cell?.closest("table")?.tHead?.rows[0]?.cells[cell.cellIndex]?.textContent?.trim());
+      const rowId = row?.dataset.editorRow ?? node?.dataset.id;
+      const fields = node && field ? Array.from(node.querySelectorAll("input, textarea, select, button, [contenteditable='true']")) : [];
+      const fieldIndex = field ? fields.indexOf(field) : -1;
+      const fieldKey = field?.dataset.editorField ?? (cell ? String(cell.cellIndex) : fieldIndex >= 0 ? "node-" + fieldIndex : undefined);
+      setLocation({ page: pageKey, row: rowId, field: fieldKey, label: rowId ? label || (node ? "Выделена нода" : undefined) : undefined, editing: event.type === "input" || event.type === "change" });
+
+    };
+    area.addEventListener("focusin", trackFocus);
+    area.addEventListener("pointerdown", trackFocus);
+    area.addEventListener("input", trackFocus);
+    area.addEventListener("change", trackFocus);
+    const leave = (event: FocusEvent) => {
+      if (event.relatedTarget instanceof Node && !area.contains(event.relatedTarget)) setLocation({ page: pageKey });
+    };
+    area.addEventListener("focusout", leave);
+    return () => {
+      area.removeEventListener("focusin", trackFocus);
+      area.removeEventListener("pointerdown", trackFocus);
+      area.removeEventListener("input", trackFocus);
+      area.removeEventListener("change", trackFocus);
+      area.removeEventListener("focusout", leave);
+    };
+  }, [page, pageKey, setLocation]);
+
+  useEffect(() => {
+    if (page === "npc") return route[2] && route[3] ? focusEditorRow(route[2], route[3], true) : undefined;
+    if (route[1]) return focusEditorRow(route[1], route[2]);
+  }, [page, route]);
+
+  const jumpToEditor = (peer: Presence) => {
+    const path = peer.page.split("/");
+    if (!["npc", "characters", "concepts", "tiles", "flags", "sim", "export", "guide"].includes(path[0])) return;
+    const destination = [...path, ...(peer.row ? [peer.row] : []), ...(peer.row && peer.field ? [peer.field] : [])];
+    if (peer.row && route.join("/") === destination.join("/")) {
+      if (path[0] === "npc") {
+        go(...path);
+        requestAnimationFrame(() => go(...destination));
+      } else focusEditorRow(peer.row, peer.field);
+    } else go(...destination);
+  };
 
   // Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y by physical key, so they work on any keyboard layout.
   // Fields bound to the project (graph text, names, conditions outside CodeMirror) use this history too:
@@ -116,7 +211,6 @@ function Shell() {
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [undo, redo]);
-  const here = (key: string) => people.filter((x) => !x.self && x.page === key);
 
   return (
     <div className="flex h-screen overflow-hidden bg-background">
@@ -129,50 +223,52 @@ function Shell() {
           <div className="space-y-0.5">
             <div className="px-2.5 pb-1 text-[11px] font-medium uppercase tracking-wide text-stone-400">Диалоги</div>
             {characters.map((c) => (
-              <NavLink key={c.id} to={href("npc", c.id)} label={c.id === PLAYER ? `${c.name || c.id}, старт` : c.name || c.id} color={c.color} active={npc === c.id} people={here(`npc/${c.id}`)} />
+              <NavLink key={c.id} to={href("npc", c.id)} label={c.id === PLAYER ? `${c.name || c.id}, старт` : c.name || c.id} color={c.color} active={npc === c.id} />
             ))}
           </div>
           <div className="space-y-0.5">
             <div className="px-2.5 pb-1 text-[11px] font-medium uppercase tracking-wide text-stone-400">Данные</div>
-            <NavLink to={href("characters")} icon={Users} label="Персонажи" active={page === "characters"} people={here("characters")} />
-            <NavLink to={href("concepts")} icon={Shapes} label="Концепты" active={page === "concepts"} people={here("concepts")} />
-            <NavLink to={href("tiles")} icon={Boxes} label="Фишки" active={page === "tiles"} people={here("tiles")} />
-            <NavLink to={href("flags")} icon={Flag} label="Флаги" active={page === "flags"} people={here("flags")} />
+            <NavLink to={href("characters")} icon={Users} label="Персонажи" active={page === "characters"} />
+            <NavLink to={href("concepts")} icon={Shapes} label="Концепты" active={page === "concepts"} />
+            <NavLink to={href("tiles")} icon={Boxes} label="Фишки" active={page === "tiles"} />
+            <NavLink to={href("flags")} icon={Flag} label="Флаги" active={page === "flags"} />
           </div>
           <div className="space-y-0.5">
-            <NavLink to={href("sim")} icon={Play} label="Симулятор" active={page === "sim"} people={here("sim")} />
-            <NavLink to={href("export")} icon={Camera} label="Снимки" active={page === "export"} people={here("export")} />
-            <NavLink to={href("guide")} icon={BookOpen} label="Гайд" active={page === "guide"} people={here("guide")} />
+            <NavLink to={href("sim")} icon={Play} label="Симулятор" active={page === "sim"} />
+            <NavLink to={href("export")} icon={Camera} label="Снимки" active={page === "export"} />
+            <NavLink to={href("guide")} icon={BookOpen} label="Гайд" active={page === "guide"} />
           </div>
         </nav>
-        {people.filter((x) => !x.self).length > 0 && (
-          <div className="space-y-1 border-t px-3 py-2 text-xs text-stone-500">
-            {people.filter((x) => !x.self).map((x) => (
-              <div key={x.id} className="flex items-center gap-2">
-                <Avatar profile={x} className="size-5" />
-                <span className="truncate">{x.name}</span>
-                <span className="ml-auto shrink-0 text-stone-400">{pageName(project, x.page)}</span>
-              </div>
-            ))}
-          </div>
-        )}
         <EngineStatus />
         <SettingsPanel />
-        <div className="flex items-center gap-2 border-t px-3 py-2.5 text-xs text-stone-500">
-          <span
-            title={status === "error" ? error : undefined}
-            className={cn("size-2 shrink-0 rounded-full", status === "saved" ? "bg-emerald-500" : status === "error" ? "bg-red-500" : "animate-pulse bg-amber-400")}
-          />
-          {user && backend.mode === "supabase" && <Avatar profile={user} className="size-6" />}
-          <span className="truncate">{user?.name}</span>
-          {backend.mode === "supabase" && (
-            <Button variant="ghost" size="icon-sm" onClick={signOut} aria-label="Выйти">
-              <LogOut />
-            </Button>
+        <OnlineEditors people={[
+          ...(user && (backend.mode === "supabase" || user.email) ? [{ ...user, page: pageKey, self: true }] : []),
+          ...people.filter((p) => !p.self && p.page),
+        ]} project={project} onJump={jumpToEditor} showBadges={showBadges} onShowBadges={updateBadges} />
+        <div className="space-y-2 border-t px-3 py-2.5 text-xs text-stone-500">
+          <div className="flex items-center gap-2">
+            {user && (backend.mode === "supabase" || user.email) ? (
+              <span className="relative shrink-0">
+                <Avatar profile={user} className="size-7" />
+                <span title={status === "error" ? error : undefined} className={cn("absolute right-0 bottom-0 size-2 rounded-full ring-1 ring-background", status === "saved" ? "bg-emerald-500" : status === "error" ? "bg-red-500" : "animate-pulse bg-amber-400")} />
+              </span>
+            ) : (
+              <span title={status === "error" ? error : undefined} className={cn("size-2 shrink-0 rounded-full", status === "saved" ? "bg-emerald-500" : status === "error" ? "bg-red-500" : "animate-pulse bg-amber-400")} />
+            )}
+            <span className="min-w-0 flex-1 break-all text-[11px]" title={user?.email ?? user?.name}>{user?.email ?? user?.name}</span>
+            {backend.mode === "supabase" && (
+              <Button variant="ghost" size="icon-xs" onClick={signOut} aria-label="Выйти"><LogOut /></Button>
+            )}
+          </div>
+          {people.some((p) => !p.self && !p.reconnecting && p.watching === user?.id) && (
+            <div className="flex items-center gap-1">
+              {people.filter((p) => !p.self && !p.reconnecting && p.watching === user?.id).map((p) => <Avatar key={p.id} profile={p} className="size-4 ring-1 ring-ring" />)}
+            </div>
           )}
         </div>
       </aside>
-      <main className="flex min-w-0 flex-1 flex-col">
+      <main ref={main} className="flex min-w-0 flex-1 flex-col">
+        {showBadges && <EditingBadges peers={people.filter((p) => !p.self && !p.reconnecting)} page={pageKey} />}
         <Suspense fallback={<div className="p-4 text-sm text-muted-foreground" role="status">Загружается раздел…</div>}>
           {page === "characters" && <CharactersPage />}
           {page === "concepts" && <ConceptsPage />}
@@ -186,6 +282,64 @@ function Shell() {
       </main>
     </div>
   );
+}
+
+function EditingBadges({ peers, page }: { peers: Presence[]; page: string }) {
+  const key = JSON.stringify(peers.filter((p) => p.page === page && p.row));
+  const graph = page.startsWith("npc/");
+  const [badges, setBadges] = useState<{ top: number; left: number; peers: Presence[] }[]>([]);
+  useEffect(() => {
+    const editors = JSON.parse(key) as Presence[];
+    if (!editors.length) { setBadges([]); return; }
+    let frame = 0;
+    const position = () => {
+      const groups = new Map<string, { top: number; left: number; peers: Presence[] }>();
+      for (const p of editors) {
+        const row = editorTarget(p.row!, undefined, graph);
+        const field = editorTarget(p.row!, p.field, graph);
+        const tab = p.field && row?.querySelector<HTMLElement>('[data-editor-language="' + CSS.escape(p.field) + '"]');
+        const target = field !== row && field?.getClientRects().length ? field : tab || row;
+        if (!target?.getClientRects().length) continue;
+        const rect = target.getBoundingClientRect();
+        if (rect.bottom < 0 || rect.top > innerHeight || rect.right < 0 || rect.left > innerWidth) continue;
+        const viewport = target.closest(".overflow-auto, .overflow-y-auto, .react-flow")?.getBoundingClientRect();
+        if (viewport && (rect.bottom < viewport.top || rect.top > viewport.bottom || rect.right < viewport.left || rect.left > viewport.right)) continue;
+        const top = Math.max(0, Math.round(rect.top - 18));
+        const left = Math.min(innerWidth - 120, Math.max(0, Math.round(rect.left)));
+        const slot = top + ":" + left;
+        const group = groups.get(slot);
+        if (group) group.peers.push(p);
+        else groups.set(slot, { top, left, peers: [p] });
+      }
+      setBadges([...groups.values()]);
+    };
+    const schedule = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(position);
+    };
+    position();
+    const main = document.querySelector("main");
+    const observer = new MutationObserver(schedule);
+    if (main) observer.observe(main, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style", "hidden"] });
+    window.addEventListener("scroll", schedule, true);
+    window.addEventListener("resize", schedule);
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+      window.removeEventListener("scroll", schedule, true);
+      window.removeEventListener("resize", schedule);
+    };
+  }, [key, graph]);
+  return createPortal(badges.map((b) => (
+    <div key={b.top + ":" + b.left} className="pointer-events-none fixed z-40 flex max-w-[min(24rem,80vw)] flex-wrap gap-0.5"
+      style={{ top: b.top, left: b.left }}>
+      {b.peers.map((p) => (
+        <span key={p.id} title={p.name + (p.editing ? " редактирует" : p.label === "Выделена нода" ? ": выделена нода" : " в фокусе")}
+          className="max-w-28 truncate rounded px-1.5 py-0.5 text-[10px] font-medium text-white shadow-sm"
+          style={{ background: hue(p.id) }}>{p.name}</span>
+      ))}
+    </div>
+  )), document.body);
 }
 
 function EngineStatus() {

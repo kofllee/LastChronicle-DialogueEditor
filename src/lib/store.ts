@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef } from "react";
 import { create } from "zustand";
-import { backend, type DocRow, type EditorProfile, type Presence } from "./backend";
+import { backend, type DocRow, type EditorLocation, type EditorProfile, type Presence } from "./backend";
 import { demoProject } from "./demo";
 import { type Kind, type Project, emptyProject, upgradeDoc } from "./model";
 
@@ -30,7 +30,9 @@ interface State {
   undo(): string | null;
   redo(): string | null;
   people: Presence[];
-  setPage(page: string): void;
+  setLocation(location: EditorLocation): void;
+  selectGraphNode(page: string, row: string | null): void;
+  watchEditor(id?: string): void;
 }
 
 // What a step changed, in the words of the pages: "Диалог · Варен", "Флаг GateOpen".
@@ -91,7 +93,8 @@ type Step = { kind: Kind; id: string; before: unknown; after: unknown; at: numbe
 const undoStack: Step[] = [];
 const redoStack: Step[] = [];
 let presence: ReturnType<typeof backend.presence> | null = null;
-let currentPage = "";
+let currentLocation: EditorLocation = { page: "" };
+let graphSelection: { page: string; row: string } | null = null;
 let loading: Promise<void> | null = null;
 const DEMO_VERSION = "4";
 
@@ -171,7 +174,7 @@ export const useStore = create<State>((set, get) => {
       if (!user) return;
       presence?.close();
       presence = backend.presence(user, (people) => set({ people }));
-      presence.track(currentPage);
+      presence.track(currentLocation);
       unsubscribe?.();
       unsubscribe = backend.subscribe(apply);
     } catch (e) {
@@ -220,9 +223,23 @@ export const useStore = create<State>((set, get) => {
     rev: 0,
     canRedo: false,
     people: [],
-    setPage(page) {
-      currentPage = page;
-      presence?.track(page);
+    setLocation(location) {
+      if (graphSelection && graphSelection.page !== location.page) graphSelection = null;
+      const fallback = !location.row && graphSelection ? { row: graphSelection.row, label: "Выделена нода" } : {};
+      currentLocation = { ...location, ...fallback, watching: currentLocation.watching };
+      presence?.track(currentLocation);
+    },
+    selectGraphNode(page, row) {
+      const previous = graphSelection;
+      graphSelection = row ? { page, row } : null;
+      if (currentLocation.page !== page || (row && currentLocation.row === row)) return;
+      if (row) get().setLocation({ page, row, label: "Выделена нода" });
+      else if (previous?.row === currentLocation.row) get().setLocation({ page });
+    },
+    watchEditor(id) {
+      if (currentLocation.watching === id) return;
+      currentLocation = { ...currentLocation, watching: id };
+      presence?.track(currentLocation);
     },
     undo() {
       flushEdits();

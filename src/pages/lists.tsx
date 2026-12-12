@@ -6,12 +6,14 @@ import { Button } from "@/components/ui/button";
 
 // Shared pieces of the list pages: inline cells that look like text until focused.
 
-export function Cell({ value, onChange, placeholder, className, mono, invalid }: { value: string; onChange: (v: string) => void; placeholder?: string; className?: string; mono?: boolean; invalid?: boolean }) {
+export function Cell({ value, onChange, placeholder, className, mono, invalid, field, label }: { value: string; onChange: (v: string) => void; placeholder?: string; className?: string; mono?: boolean; invalid?: boolean; field?: string; label?: string }) {
   return (
     <input
       value={value}
       placeholder={placeholder}
       onChange={(e) => onChange(e.target.value)}
+      data-editor-field={field}
+      aria-label={label}
       aria-invalid={invalid || undefined}
       className={cn(
         "h-8 w-full min-w-0 rounded-md border border-transparent bg-transparent px-2 text-sm outline-none transition-colors placeholder:text-stone-400 hover:border-stone-200 focus:border-stone-300 focus:bg-background aria-invalid:border-red-300 aria-invalid:bg-red-50",
@@ -39,6 +41,7 @@ export interface Column<T> {
   label: string;
   width: number; // starting width in px; the last data column takes the rest
   sort?: (item: T) => string | number | boolean;
+  hidden?: boolean;
   fixed?: boolean; // not resizable (icon and button columns)
 }
 
@@ -60,7 +63,7 @@ export function ListTable<T extends { id: string }>({ id, columns, items, row, m
   const width = (i: number) => widths[i] ?? columns[i].width;
 
   const shown = useMemo(() => {
-    const key = sort && columns[sort.col]?.sort;
+    const key = sort && !columns[sort.col]?.hidden && columns[sort.col]?.sort;
     if (!sort || !key) return items;
     return [...items].sort((x, y) => {
       const a = key(x), b = key(y);
@@ -94,12 +97,12 @@ export function ListTable<T extends { id: string }>({ id, columns, items, row, m
     { label: "Сбросить ширину столбцов", icon: <MoveHorizontal />, onSelect: () => setWidths(columns.map((c) => c.width)) },
   ];
 
-  const last = columns.reduce((k, c, i) => (c.fixed ? k : i), 0);
+  const last = columns.reduce((k, c, i) => (c.fixed || c.hidden ? k : i), 0);
   return (
     <div className="flex-1 overflow-auto">
       <table className="w-full table-fixed border-separate border-spacing-0 text-sm">
         <colgroup>
-          {columns.map((_, i) => <col key={i} style={i === last ? undefined : { width: width(i) }} />)}
+          {columns.map((column, i) => <col key={i} hidden={column.hidden} style={i === last ? undefined : { width: width(i) }} />)}
           <col style={{ width: 48 }} />
         </colgroup>
         <thead className="sticky top-0 z-10 bg-background">
@@ -107,6 +110,7 @@ export function ListTable<T extends { id: string }>({ id, columns, items, row, m
             {columns.map((c, i) => (
               <th
                 key={i}
+                hidden={c.hidden}
                 onClick={() => c.sort && cycle(i)}
                 onContextMenu={(e) => openMenu(e, headerMenu(i))}
                 className={cn("group/th relative border-b px-3 py-2 text-left text-xs font-medium text-stone-500 select-none", c.sort && "cursor-pointer hover:text-stone-800")}
@@ -133,6 +137,7 @@ export function ListTable<T extends { id: string }>({ id, columns, items, row, m
           {shown.map((item) => (
             <tr
               key={item.id}
+              data-editor-row={item.id}
               className="group transition-colors hover:bg-stone-50"
               onContextMenu={(e) => menu && openMenu(e, menu(item))}
             >
@@ -145,7 +150,7 @@ export function ListTable<T extends { id: string }>({ id, columns, items, row, m
   );
 }
 
-function useLocal<T>(key: string, initial: T): [T, (v: T | ((old: T) => T)) => void] {
+export function useLocal<T>(key: string, initial: T): [T, (v: T | ((old: T) => T)) => void] {
   const [v, setV] = useState<T>(() => {
     try {
       const raw = localStorage.getItem(key);
