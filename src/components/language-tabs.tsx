@@ -25,8 +25,8 @@ export function LanguageTabs({ languages, active, onToggle, value, filled, class
             title={text?.trim() || (complete ? language : "Нет перевода: " + language)}
             onClick={() => onToggle(lang)}
             className={cn(
-              "nodrag nopan cursor-pointer rounded px-1.5 py-px text-[11px] font-semibold uppercase tracking-wide transition-colors",
-              complete ? "bg-stone-200 text-stone-700 hover:bg-stone-300" : "border border-dashed border-stone-300 text-stone-400 hover:border-stone-500 hover:text-stone-700",
+              "nodrag nopan cursor-pointer rounded px-1.5 py-px text-[11px] font-semibold uppercase tracking-wide transition-colors hover:bg-stone-300 hover:text-stone-700",
+              complete ? "bg-stone-200 text-stone-700" : "border border-dashed border-stone-300 text-stone-400 hover:border-stone-500",
               pressed && "ring-2 ring-sky-400/60",
             )}>
             {lang}
