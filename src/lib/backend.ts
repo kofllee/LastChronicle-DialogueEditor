@@ -143,55 +143,74 @@ function supabaseBackend(sb: SupabaseClient): Backend {
       return () => void sb.removeChannel(channel);
     },
     presence(user, onSync) {
-      const channel = sb.channel("dialogue-editors", { config: { private: true, presence: { key: user.id } } });
+      const createChannel = () => sb.channel("dialogue-editors", { config: { private: true, presence: { key: user.id } } });
+      let channel = createChannel();
+      let reconnect: ReturnType<typeof setTimeout> | undefined;
+      let reconnectDelay = 1000;
       let location: EditorLocation = { page: "" };
       let updatedAt = Date.now();
       let connected = false;
       let latest: Presence[] = [];
-      const missing = new Map<string, { peer: Presence; expires: number }>();
+      const missing = new Map<string, { peer: Presence; warn: number; expires: number }>();
       let expiry: ReturnType<typeof setTimeout> | undefined;
       let closed = false;
       const emit = () => {
         clearTimeout(expiry);
         const now = Date.now();
         for (const [id, entry] of missing) if (entry.expires <= now) missing.delete(id);
-        onSync([...latest, ...Array.from(missing.values(), ({ peer }) => ({ ...peer, reconnecting: true }))]);
-        if (missing.size) expiry = setTimeout(emit, Math.min(...Array.from(missing.values(), (entry) => entry.expires)) - now);
+        const people = [...latest, ...Array.from(missing.values(), ({ peer, warn }) =>
+          now < warn ? peer : { ...peer, reconnecting: true })];
+        // Keep avatars stationary while presence diffs arrive under the pointer.
+        onSync(people.sort((a, b) => Number(b.self) - Number(a.self) || a.id.localeCompare(b.id)));
+        if (missing.size) expiry = setTimeout(emit, Math.min(...Array.from(missing.values(),
+          ({ warn, expires }) => warn > now ? warn : expires)) - now);
       };
       const sync = (next: Presence[]) => {
         if (closed) return;
         const active = new Set(next.map(({ id }) => id));
         for (const peer of latest) {
-          if (!peer.self && !active.has(peer.id)) missing.set(peer.id, { peer, expires: Date.now() + 15_000 });
+          if (!peer.self && !active.has(peer.id)) missing.set(peer.id, { peer, warn: Date.now() + 3000, expires: Date.now() + 15_000 });
         }
         for (const id of active) missing.delete(id);
         latest = next;
         emit();
       };
       let pending: ReturnType<typeof setTimeout> | undefined;
+      let generation = 0;
       let publishing = false;
       let dirty = false;
-      const publish = async () => {
-        if (!connected || closed || publishing || !dirty) return;
-        publishing = true;
-        dirty = false;
-        try {
-          await channel.track({ ...location, updatedAt, name: user.name, avatar: user.avatar });
-        } catch (error) {
-          console.error("presence", error);
-        } finally {
-          publishing = false;
-          if (dirty && connected && !closed) void publish();
-        }
-      };
+      let retry = 0;
+      let nextSend = 0;
       const schedule = () => {
         dirty = true;
-        clearTimeout(pending);
-        pending = setTimeout(() => void publish(), 100);
+        if (closed || !connected || publishing || pending !== undefined) return;
+        pending = setTimeout(() => {
+          pending = undefined;
+          void publish();
+        }, Math.max(80, nextSend - Date.now()));
       };
-      channel
+      const publish = async () => {
+        if (!connected || closed || publishing || !dirty) return;
+        const current = generation;
+        publishing = true;
+        dirty = false;
+        nextSend = Date.now() + 350;
+        let ok = false;
+        try {
+          ok = await channel.track({ ...location, updatedAt, name: user.name, avatar: user.avatar }, { timeout: 5000 }) === "ok";
+        } catch (error) {
+          console.warn("presence", error);
+        }
+        if (closed || current !== generation) return;
+        publishing = false;
+        retry = ok ? 0 : Math.min(8000, retry * 2 || 500);
+        if (!ok) nextSend = Date.now() + retry;
+        if (!ok || dirty) schedule();
+      };
+      const subscribe = (active: typeof channel) => active
         .on("presence", { event: "sync" }, () => {
-          const state = channel.presenceState<EditorLocation & { updatedAt?: number; name?: string; avatar?: string }>();
+          if (closed || active !== channel) return;
+          const state = active.presenceState<EditorLocation & { updatedAt?: number; name?: string; avatar?: string }>();
           sync(Object.entries(state).flatMap(([id, metas]) => {
             const meta = metas.reduce<(typeof metas)[number] | undefined>((recent, item) =>
               !recent || (item.updatedAt ?? 0) >= (recent.updatedAt ?? 0) ? item : recent, undefined);
@@ -200,11 +219,37 @@ function supabaseBackend(sb: SupabaseClient): Backend {
             return [{ id, name: meta.name, avatar: googleAvatar(meta.avatar), page, row, field, label, editing, watching, self: id === user.id }];
           }));
         })
-        .subscribe((status) => {
+        .subscribe((status, error) => {
+          if (closed || active !== channel) return;
+          clearTimeout(reconnect);
+          generation++;
+          publishing = false;
           connected = status === "SUBSCRIBED";
-          if (connected) schedule();
-          else sync([]);
+          if (connected) {
+            retry = nextSend = 0;
+            reconnectDelay = 1000;
+            schedule();
+            return;
+          }
+          if (error) console.warn("presence", status, error.message);
+          sync([]);
+          // The SDK retries transient failures itself. CLOSED is terminal.
+          if (status === "CLOSED") {
+            reconnect = setTimeout(async () => {
+              await sb.removeChannel(active);
+              if (closed || active !== channel) return;
+              channel = createChannel();
+              subscribe(channel);
+            }, reconnectDelay);
+            reconnectDelay = Math.min(15000, reconnectDelay * 2);
+          }
         });
+      const resume = () => {
+        if (document.visibilityState === "visible") schedule();
+      };
+      document.addEventListener("visibilitychange", resume);
+      window.addEventListener("online", resume);
+      subscribe(channel);
       return {
         track(next) {
           if (location.page === next.page && location.row === next.row && location.field === next.field &&
@@ -215,6 +260,9 @@ function supabaseBackend(sb: SupabaseClient): Backend {
         },
         close() {
           closed = true;
+          clearTimeout(reconnect);
+          document.removeEventListener("visibilitychange", resume);
+          window.removeEventListener("online", resume);
           clearTimeout(expiry);
           clearTimeout(pending);
           void sb.removeChannel(channel);
@@ -333,4 +381,4 @@ function localBackend(): Backend {
 // The dev server works locally unless ?remote is given; the published site uses Supabase unless ?local.
 const params = new URLSearchParams(location.search);
 const local = params.has("local") || (import.meta.env.DEV && !params.has("remote")) || !URL || !KEY;
-export const backend: Backend = local ? localBackend() : supabaseBackend(createClient(URL!, KEY!));
+export const backend: Backend = local ? localBackend() : supabaseBackend(createClient(URL!, KEY!, { realtime: { worker: typeof Worker !== "undefined" } }));

@@ -294,3 +294,14 @@
 /* Dots of the graph canvas: equally visible in both themes (the light canvas needs a darker dot than stone-300). */
 :root { --graph-dots: oklch(0.72 0.012 70); }
 .dark { --graph-dots: oklch(0.38 0.008 60); }
+
+.concept-checker,
+.concept-preview > img {
+  --shade: color-mix(in srgb, var(--checker) 92%, black);
+  --light: color-mix(in srgb, var(--checker) 92%, white);
+  background: conic-gradient(var(--shade) 25%, var(--light) 0 50%, var(--shade) 0 75%, var(--light) 0) 0 0 / 16px 16px;
+}
+
+.concept-checker {
+  background-size: 10px 10px;
+}

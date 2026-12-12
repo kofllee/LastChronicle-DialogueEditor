@@ -268,7 +268,7 @@ function Shell() {
         </div>
       </aside>
       <main ref={main} className="flex min-w-0 flex-1 flex-col">
-        {showBadges && <EditingBadges peers={people.filter((p) => !p.self && !p.reconnecting)} page={pageKey} />}
+        {showBadges && <EditingBadges peers={people.filter((p) => !p.self)} page={pageKey} />}
         <Suspense fallback={<div className="p-4 text-sm text-muted-foreground" role="status">Загружается раздел…</div>}>
           {page === "characters" && <CharactersPage />}
           {page === "concepts" && <ConceptsPage />}
@@ -336,7 +336,7 @@ function EditingBadges({ peers, page }: { peers: Presence[]; page: string }) {
       {b.peers.map((p) => (
         <span key={p.id} title={p.name + (p.editing ? " редактирует" : p.label === "Выделена нода" ? ": выделена нода" : " в фокусе")}
           className="max-w-28 truncate rounded px-1.5 py-0.5 text-[10px] font-medium text-white shadow-sm"
-          style={{ background: hue(p.id) }}>{p.name}</span>
+          style={{ background: hue(p.id), opacity: p.reconnecting ? 0.55 : 1 }}>{p.name}</span>
       ))}
     </div>
   )), document.body);
