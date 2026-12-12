@@ -1,0 +1,296 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "@fontsource-variable/geist";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+    --font-heading: var(--font-sans);
+    --font-sans: 'Geist Variable', sans-serif;
+    --color-sidebar-ring: var(--sidebar-ring);
+    --color-sidebar-border: var(--sidebar-border);
+    --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+    --color-sidebar-accent: var(--sidebar-accent);
+    --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+    --color-sidebar-primary: var(--sidebar-primary);
+    --color-sidebar-foreground: var(--sidebar-foreground);
+    --color-sidebar: var(--sidebar);
+    --color-chart-5: var(--chart-5);
+    --color-chart-4: var(--chart-4);
+    --color-chart-3: var(--chart-3);
+    --color-chart-2: var(--chart-2);
+    --color-chart-1: var(--chart-1);
+    --color-ring: var(--ring);
+    --color-input: var(--input);
+    --color-border: var(--border);
+    --color-destructive: var(--destructive);
+    --color-accent-foreground: var(--accent-foreground);
+    --color-accent: var(--accent);
+    --color-muted-foreground: var(--muted-foreground);
+    --color-muted: var(--muted);
+    --color-secondary-foreground: var(--secondary-foreground);
+    --color-secondary: var(--secondary);
+    --color-primary-foreground: var(--primary-foreground);
+    --color-primary: var(--primary);
+    --color-popover-foreground: var(--popover-foreground);
+    --color-popover: var(--popover);
+    --color-card-foreground: var(--card-foreground);
+    --color-card: var(--card);
+    --color-foreground: var(--foreground);
+    --color-background: var(--background);
+    --radius-sm: calc(var(--radius) * 0.6);
+    --radius-md: calc(var(--radius) * 0.8);
+    --radius-lg: var(--radius);
+    --radius-xl: calc(var(--radius) * 1.4);
+    --radius-2xl: calc(var(--radius) * 1.8);
+    --radius-3xl: calc(var(--radius) * 2.2);
+    --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+:root {
+    --background: oklch(1 0 0);
+    --foreground: oklch(0.145 0 0);
+    --card: oklch(1 0 0);
+    --card-foreground: oklch(0.145 0 0);
+    --popover: oklch(1 0 0);
+    --popover-foreground: oklch(0.145 0 0);
+    --primary: oklch(0.205 0 0);
+    --primary-foreground: oklch(0.985 0 0);
+    --secondary: oklch(0.97 0 0);
+    --secondary-foreground: oklch(0.205 0 0);
+    --muted: oklch(0.97 0 0);
+    --muted-foreground: oklch(0.556 0 0);
+    --accent: oklch(0.97 0 0);
+    --accent-foreground: oklch(0.205 0 0);
+    --destructive: oklch(0.577 0.245 27.325);
+    --border: oklch(0.922 0 0);
+    --input: oklch(0.922 0 0);
+    --ring: oklch(0.708 0 0);
+    --chart-1: oklch(0.87 0 0);
+    --chart-2: oklch(0.556 0 0);
+    --chart-3: oklch(0.439 0 0);
+    --chart-4: oklch(0.371 0 0);
+    --chart-5: oklch(0.269 0 0);
+    --radius: 0.625rem;
+    --sidebar: oklch(0.985 0 0);
+    --sidebar-foreground: oklch(0.145 0 0);
+    --sidebar-primary: oklch(0.205 0 0);
+    --sidebar-primary-foreground: oklch(0.985 0 0);
+    --sidebar-accent: oklch(0.97 0 0);
+    --sidebar-accent-foreground: oklch(0.205 0 0);
+    --sidebar-border: oklch(0.922 0 0);
+    --sidebar-ring: oklch(0.708 0 0);
+}
+
+.dark {
+    --background: oklch(0.145 0 0);
+    --foreground: oklch(0.985 0 0);
+    --card: oklch(0.205 0 0);
+    --card-foreground: oklch(0.985 0 0);
+    --popover: oklch(0.205 0 0);
+    --popover-foreground: oklch(0.985 0 0);
+    --primary: oklch(0.922 0 0);
+    --primary-foreground: oklch(0.205 0 0);
+    --secondary: oklch(0.269 0 0);
+    --secondary-foreground: oklch(0.985 0 0);
+    --muted: oklch(0.269 0 0);
+    --muted-foreground: oklch(0.708 0 0);
+    --accent: oklch(0.269 0 0);
+    --accent-foreground: oklch(0.985 0 0);
+    --destructive: oklch(0.704 0.191 22.216);
+    --border: oklch(1 0 0 / 10%);
+    --input: oklch(1 0 0 / 15%);
+    --ring: oklch(0.556 0 0);
+    --chart-1: oklch(0.87 0 0);
+    --chart-2: oklch(0.556 0 0);
+    --chart-3: oklch(0.439 0 0);
+    --chart-4: oklch(0.371 0 0);
+    --chart-5: oklch(0.269 0 0);
+    --sidebar: oklch(0.205 0 0);
+    --sidebar-foreground: oklch(0.985 0 0);
+    --sidebar-primary: oklch(0.488 0.243 264.376);
+    --sidebar-primary-foreground: oklch(0.985 0 0);
+    --sidebar-accent: oklch(0.269 0 0);
+    --sidebar-accent-foreground: oklch(0.985 0 0);
+    --sidebar-border: oklch(1 0 0 / 10%);
+    --sidebar-ring: oklch(0.556 0 0);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+    }
+  body {
+    @apply bg-background text-foreground;
+    }
+  html {
+    @apply font-sans;
+    }
+}
+/* Dark theme: the stone scale and light tints are flipped, so pages written with stone-* work in both themes. */
+.dark {
+    --background: oklch(0.19 0.004 60);
+    --card: oklch(0.23 0.005 60);
+    --popover: oklch(0.23 0.005 60);
+    --color-white: oklch(0.23 0.005 60);
+    --color-stone-50: oklch(0.215 0.005 60);
+    --color-stone-100: oklch(0.25 0.006 60);
+    --color-stone-200: oklch(0.3 0.007 60);
+    --color-stone-300: oklch(0.38 0.008 60);
+    --color-stone-400: oklch(0.55 0.009 60);
+    --color-stone-500: oklch(0.65 0.01 60);
+    --color-stone-600: oklch(0.75 0.009 60);
+    --color-stone-700: oklch(0.83 0.008 60);
+    --color-stone-800: oklch(0.9 0.006 60);
+    --color-stone-900: oklch(0.95 0.004 60);
+    --color-red-50: oklch(0.27 0.06 25);
+    --color-red-100: oklch(0.32 0.08 25);
+    --color-red-200: oklch(0.38 0.1 25);
+    --color-red-300: oklch(0.48 0.13 25);
+    --color-red-700: oklch(0.78 0.13 25);
+    --color-amber-50: oklch(0.28 0.05 75);
+    --color-amber-100: oklch(0.32 0.07 75);
+    --color-amber-200: oklch(0.4 0.09 75);
+    --color-amber-300: oklch(0.52 0.11 75);
+    --color-amber-700: oklch(0.82 0.13 80);
+    --color-emerald-50: oklch(0.27 0.04 160);
+    --color-emerald-100: oklch(0.31 0.05 160);
+    --color-emerald-700: oklch(0.8 0.12 160);
+    --color-sky-50: oklch(0.27 0.04 235);
+    --color-sky-100: oklch(0.31 0.05 235);
+    --color-sky-200: oklch(0.38 0.07 235);
+    --color-sky-700: oklch(0.8 0.1 235);
+    --color-violet-50: oklch(0.27 0.05 295);
+    --color-violet-100: oklch(0.31 0.06 295);
+    --color-violet-200: oklch(0.38 0.08 295);
+    --color-violet-700: oklch(0.8 0.1 295);
+    color-scheme: dark;
+}
+.dark .react-flow { --xy-background-color: var(--background); --xy-edge-stroke: var(--color-stone-400); }
+.dark .cm-editor { color: var(--foreground); }
+
+:root { --hl-kw: #7c3aed; --hl-op: #dc2626; --hl-str: #b45309; --hl-num: #0369a1; --hl-var: #166534; --hl-punct: #a8a29e; --hl-head: #1d4ed8; --hl-label: #0f766e; --hl-meta: #9333ea; --hl-quote: #78716c; }
+.dark { --hl-kw: #c4b5fd; --hl-op: #fca5a5; --hl-str: #fcd34d; --hl-num: #7dd3fc; --hl-var: #86efac; --hl-punct: #78716c; --hl-head: #93c5fd; --hl-label: #5eead4; --hl-meta: #d8b4fe; --hl-quote: #a8a29e; }
+.dark { --color-violet-300: oklch(0.45 0.1 295); --color-emerald-600: oklch(0.6 0.12 160); --color-red-600: oklch(0.72 0.15 25); }
+:root { --board-free: #f3ecdd; --board-wall: #5c5346; --board-line: #d9cfbd; }
+.dark { --board-free: #3a352d; --board-wall: #121110; --board-line: #4d463b; }
+
+/* Contrast: firmer borders and secondary text in both themes; cards stand off the canvas. */
+:root {
+    --border: oklch(0.86 0.006 70);
+    --input: oklch(0.84 0.006 70);
+    --muted-foreground: oklch(0.47 0.01 60);
+    --color-stone-300: oklch(0.83 0.008 70);
+    --color-stone-400: oklch(0.62 0.01 60);
+    --color-stone-500: oklch(0.5 0.01 60);
+    --canvas: oklch(0.955 0.005 80);
+}
+.dark {
+    --card: oklch(0.255 0.006 60);
+    --popover: oklch(0.3 0.007 60);
+    --border: oklch(1 0 0 / 16%);
+    --input: oklch(1 0 0 / 20%);
+    --muted-foreground: oklch(0.74 0.01 60);
+    --color-stone-400: oklch(0.63 0.01 60);
+    --color-stone-500: oklch(0.72 0.01 60);
+    --canvas: oklch(0.17 0.004 60);
+}
+
+/* Scrollbars: thin, theme colored. */
+* { scrollbar-width: thin; scrollbar-color: var(--color-stone-300) transparent; }
+*::-webkit-scrollbar { width: 10px; height: 10px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb { background: var(--color-stone-300); border-radius: 999px; border: 3px solid transparent; background-clip: content-box; }
+*::-webkit-scrollbar-thumb:hover { background-color: var(--color-stone-400); }
+
+/* CodeMirror: selection, active line and hint popups in both themes. */
+.cm-editor .cm-activeLine, .cm-editor .cm-activeLineGutter { background: color-mix(in oklch, var(--foreground) 5%, transparent); }
+.cm-editor .cm-gutters { color: var(--color-stone-400); }
+.cm-editor.cm-focused .cm-selectionBackground, .cm-editor .cm-selectionBackground, .cm-editor ::selection { background: color-mix(in oklch, var(--color-sky-500, #0ea5e9) 28%, transparent) !important; }
+.cm-editor .cm-cursor { border-left-color: var(--foreground); }
+.cm-tooltip.cm-tooltip-autocomplete {
+  background: var(--popover) !important; color: var(--popover-foreground) !important;
+  border: 1px solid var(--border) !important; border-radius: 10px; padding: 4px;
+  box-shadow: 0 10px 30px -10px rgb(0 0 0 / 0.35), 0 0 0 1px color-mix(in oklch, var(--foreground) 6%, transparent);
+  font-family: var(--font-sans, ui-sans-serif); animation: cm-pop 120ms ease-out;
+}
+.cm-tooltip.cm-tooltip-autocomplete > ul { font-family: inherit !important; max-height: 16rem !important; min-width: 14rem !important; max-width: 30rem !important; width: max-content; }
+.cm-tooltip.cm-tooltip-autocomplete > ul > li { overflow: visible !important; white-space: nowrap; }
+.cm-tooltip.cm-tooltip-autocomplete > ul > li { padding: 4px 8px; border-radius: 6px; line-height: 1.35; display: flex; gap: 10px; align-items: baseline; }
+.cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected] { background: var(--accent) !important; color: var(--accent-foreground) !important; }
+.cm-tooltip-autocomplete .cm-completionLabel { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.75rem; }
+.cm-tooltip-autocomplete .cm-completionMatchedText { text-decoration: none; color: var(--hl-kw); font-weight: 600; }
+.cm-tooltip-autocomplete .cm-completionDetail { margin-left: auto; font-style: normal; font-size: 0.75rem; color: var(--muted-foreground); }
+.cm-tooltip.cm-tooltip-lint { background: var(--popover); color: var(--popover-foreground); border: 1px solid var(--border); border-radius: 8px; }
+@keyframes cm-pop { from { opacity: 0; transform: translateY(-2px); } }
+
+/* Smooth motion for small state changes. */
+@media (prefers-reduced-motion: no-preference) {
+  .react-flow__node { transition: transform 220ms cubic-bezier(.2,.7,.2,1); }
+  .react-flow__edge-path { transition: d 220ms cubic-bezier(.2,.7,.2,1); }
+  main > * { animation: page-in 160ms ease-out; }
+  @keyframes page-in { from { opacity: 0; transform: translateY(2px); } }
+  @keyframes lc-place { from { opacity: .75; transform: scale(1.12); } }
+}
+.cm-tooltip.cm-tooltip-lint { background: var(--popover) !important; color: var(--popover-foreground) !important; border: 1px solid var(--border) !important; border-radius: 8px; padding: 2px; box-shadow: 0 10px 30px -10px rgb(0 0 0 / 0.35); }
+.cm-tooltip-lint .cm-diagnostic { font-family: var(--font-sans, ui-sans-serif); font-size: 0.8125rem; padding: 4px 8px 4px 10px; border-left-width: 3px; }
+.cm-tooltip-lint .cm-diagnostic-error { border-left-color: var(--color-red-500, #ef4444); }
+.cm-editor .cm-lintRange-error { background-image: none; text-decoration: underline wavy var(--color-red-500, #ef4444); text-underline-offset: 3px; }
+/* Hover popups (error under the mouse) look like the gutter one. */
+.cm-tooltip.cm-tooltip-hover { background: var(--popover) !important; color: var(--popover-foreground) !important; border: 1px solid var(--border) !important; border-radius: 8px; box-shadow: 0 10px 30px -10px rgb(0 0 0 / 0.35); }
+.cm-tooltip-hover .cm-tooltip-lint { border: none !important; box-shadow: none; }
+.cm-diagnostic { font-family: var(--font-sans, ui-sans-serif); font-size: 0.8125rem; padding: 4px 8px 4px 10px; }
+/* Text selection is always visible, also inside graph nodes (xyflow turns selection off there). */
+::selection { background: color-mix(in oklch, #0ea5e9 35%, transparent); }
+.react-flow__node textarea, .react-flow__node input { user-select: text; -webkit-user-select: text; }
+
+/* ---- One palette (overrides the blocks above) -------------------------------------------------
+   Three surface levels in both themes: canvas (graph, lowest) < panel (background, side panels) < card.
+   Every card has a visible border; tiles use their own warm colors that also work on dark. */
+@layer base {
+  :root {
+    --canvas: oklch(0.935 0.006 80);
+    --background: oklch(0.985 0.003 80);
+    --color-stone-50: oklch(0.955 0.005 80);
+    --card: oklch(1 0 0);
+    --popover: oklch(1 0 0);
+    --accent: oklch(0.94 0.006 80);
+    --muted: oklch(0.95 0.005 80);
+    --border: oklch(0.86 0.008 80);
+    --input: oklch(0.84 0.008 80);
+    --tile: #f6f1e7;
+    --tile-border: #d6cfc0;
+    --tile-fg: #3f3a33;
+    --tile-icon: #e8dfcd;
+    --tile-icon-fg: #5c5346;
+  }
+  .dark {
+    --canvas: oklch(0.16 0.004 60);
+    --background: oklch(0.2 0.005 60);
+    --color-stone-50: oklch(0.185 0.005 60);
+    --card: oklch(0.265 0.007 60);
+    --popover: oklch(0.285 0.008 60);
+    --accent: oklch(0.43 0.025 250);
+    --accent-foreground: oklch(0.98 0.003 250);
+    --muted: oklch(0.3 0.007 60);
+    --border: oklch(0.36 0.008 60);
+    --input: oklch(0.4 0.009 60);
+    --tile: oklch(0.34 0.014 75);
+    --tile-border: oklch(0.44 0.018 75);
+    --tile-fg: oklch(0.94 0.01 80);
+    --tile-icon: oklch(0.86 0.02 80);
+    --tile-icon-fg: #5c5346;
+  }
+}
+/* Text cursor over editable text inside graph nodes (xyflow sets a pointer cursor on nodes). */
+.react-flow__node .cm-content, .react-flow__node .cm-line, .react-flow__node textarea, .react-flow__node [role="textbox"] { cursor: text !important; }
+
+/* Hover and keyboard highlight of list items, menus and ghost buttons. In the dark theme it is lighter than cards
+   and popovers (the muted tone is darker than them and barely shows). */
+:root { --hover: var(--muted); }
+.dark { --hover: oklch(0.38 0.008 60); }
+
+/* Dots of the graph canvas: equally visible in both themes (the light canvas needs a darker dot than stone-300). */
+:root { --graph-dots: oklch(0.72 0.012 70); }
+.dark { --graph-dots: oklch(0.38 0.008 60); }

@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.engine-out/
+engine/bin/
+engine/obj/
+public/engine/
+.env.local
+*.log
+*.tsbuildinfo

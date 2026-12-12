@@ -1,0 +1,236 @@
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import type { Kind, Project } from "./model";
+
+// Shared storage: Supabase when configured (.env / build), otherwise this browser only (?local).
+
+export interface DocRow {
+  kind: Kind;
+  id: string;
+  data: unknown;
+}
+
+// A snapshot: the whole project at one moment, to come back to or to send to Unreal.
+export interface SnapshotRow {
+  id: number;
+  created_at: string;
+  created_by: string;
+  name: string;
+  summary: string;
+  hash: string; // of the exported sheets: equal hashes mean the game gets the same data
+}
+
+// What the Unreal project has: the snapshot sent to it and the one its importer last brought in.
+export interface UnrealStatus {
+  linked: boolean; // false: no Unreal project is reachable from here
+  sent: SnapshotRow | null;
+  imported: (SnapshotRow & { imported_at: string }) | null;
+}
+
+export interface Bundle {
+  sheets: Record<string, string>;
+  icons: Record<string, string>; // texture name -> base64 PNG
+}
+
+export interface Backend {
+  mode: "supabase" | "local";
+  session(): Promise<string | null>; // signed-in email
+  signIn(email: string, password: string): Promise<string | null>; // error text
+  signOut(): Promise<void>;
+  loadAll(): Promise<DocRow[]>;
+  put(row: DocRow): Promise<void>;
+  remove(kind: Kind, id: string): Promise<void>;
+  subscribe(onChange: (row: DocRow, deleted: boolean) => void): () => void;
+  uploadImage(name: string, file: Blob): Promise<string>;
+  imageUrl(key: string): Promise<string>;
+  snapshots(): Promise<SnapshotRow[]>;
+  saveSnapshot(row: Pick<SnapshotRow, "name" | "summary" | "hash">, project: Project): Promise<SnapshotRow>;
+  snapshotProject(id: number): Promise<Project | null>;
+  sendToUnreal(row: SnapshotRow, bundle: Bundle): Promise<void>;
+  unrealStatus(): Promise<UnrealStatus>;
+  // Who is in the editor now and which page they have open.
+  presence(user: string, onSync: (people: Presence[]) => void): (page: string) => void;
+}
+
+export interface Presence {
+  user: string;
+  page: string;
+  self: boolean;
+}
+
+const URL = import.meta.env.VITE_SUPABASE_URL as string | undefined;
+const KEY = import.meta.env.VITE_SUPABASE_KEY as string | undefined;
+
+function supabaseBackend(sb: SupabaseClient): Backend {
+  const urls = new Map<string, { url: string; until: number }>();
+  const fail = (e: { message: string } | null) => {
+    if (e) throw new Error(e.message);
+  };
+  return {
+    mode: "supabase",
+    async session() {
+      const { data } = await sb.auth.getSession();
+      return data.session?.user.email ?? null;
+    },
+    async signIn(email, password) {
+      const { error } = await sb.auth.signInWithPassword({ email, password });
+      return error ? "Неверная почта или пароль" : null;
+    },
+    async signOut() {
+      await sb.auth.signOut();
+    },
+    async loadAll() {
+      const rows: DocRow[] = [];
+      for (let from = 0; ; from += 1000) {
+        const { data, error } = await sb.from("docs").select("kind,id,data").range(from, from + 999);
+        fail(error);
+        rows.push(...(data as DocRow[]));
+        if (!data || data.length < 1000) return rows;
+      }
+    },
+    async put(row) {
+      fail((await sb.from("docs").upsert({ kind: row.kind, id: row.id, data: row.data })).error);
+    },
+    async remove(kind, id) {
+      fail((await sb.from("docs").delete().eq("kind", kind).eq("id", id)).error);
+    },
+    subscribe(onChange) {
+      const channel = sb
+        .channel("docs")
+        .on("postgres_changes", { event: "*", schema: "public", table: "docs" }, (payload) => {
+          if (payload.eventType === "DELETE") {
+            const old = payload.old as Partial<DocRow>;
+            if (old.kind && old.id) onChange({ kind: old.kind, id: old.id, data: null }, true);
+          } else onChange(payload.new as DocRow, false);
+        })
+        .subscribe();
+      return () => void sb.removeChannel(channel);
+    },
+    presence(user, onSync) {
+      const channel = sb.channel("presence", { config: { presence: { key: user } } });
+      let page = "";
+      channel
+        .on("presence", { event: "sync" }, () => {
+          const state = channel.presenceState<{ page: string }>();
+          onSync(Object.entries(state).map(([u, metas]) => ({ user: u, page: metas.at(-1)?.page ?? "", self: u === user })));
+        })
+        .subscribe((status) => status === "SUBSCRIBED" && void channel.track({ page }));
+      return (next) => {
+        page = next;
+        void channel.track({ page });
+      };
+    },
+    async uploadImage(name, file) {
+      const key = `${name}-${Date.now()}.png`;
+      fail((await sb.storage.from("icons").upload(key, file, { contentType: "image/png", upsert: true })).error);
+      return key;
+    },
+    async imageUrl(key) {
+      const cached = urls.get(key);
+      if (cached && cached.until > Date.now()) return cached.url;
+      const { data, error } = await sb.storage.from("icons").createSignedUrl(key, 3600);
+      fail(error);
+      urls.set(key, { url: data!.signedUrl, until: Date.now() + 3000_000 });
+      return data!.signedUrl;
+    },
+    async snapshots() {
+      const { data, error } = await sb.from("snapshots").select("id,created_at,created_by,name,summary,hash").order("id", { ascending: false }).limit(50);
+      fail(error);
+      return data as SnapshotRow[];
+    },
+    async saveSnapshot(row, project) {
+      const { data, error } = await sb.from("snapshots").insert({ ...row, project }).select("id,created_at,created_by,name,summary,hash").single();
+      fail(error);
+      return data as SnapshotRow;
+    },
+    async snapshotProject(id) {
+      const { data, error } = await sb.from("snapshots").select("project").eq("id", id).single();
+      fail(error);
+      return (data?.project as Project) ?? null;
+    },
+    async sendToUnreal(row) {
+      // The Unreal importer reads the snapshot marked here (see supabase/schema.sql, unreal_link).
+      fail((await sb.from("unreal_link").upsert({ id: 1, sent: row.id })).error);
+    },
+    async unrealStatus() {
+      const { data, error } = await sb.from("unreal_status").select("*").maybeSingle();
+      fail(error);
+      return { linked: true, sent: data?.sent ?? null, imported: data?.imported ?? null };
+    },
+  };
+}
+
+// Snapshots of the local mode live in IndexedDB: with icons inside they outgrow localStorage fast.
+function idb<T>(op: "all" | "get" | "put", arg?: unknown): Promise<T[]> {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open("lc-editor", 1);
+    open.onupgradeneeded = () => open.result.createObjectStore("snapshots", { keyPath: "id" });
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const store = open.result.transaction("snapshots", op === "put" ? "readwrite" : "readonly").objectStore("snapshots");
+      const req = op === "all" ? store.getAll() : op === "get" ? store.get(arg as number) : store.put(arg);
+      req.onsuccess = () => resolve(op === "all" ? (req.result as T[]) : req.result ? [req.result as T] : []);
+      req.onerror = () => reject(req.error);
+    };
+  });
+}
+
+// Browser-only storage for trying the editor without the shared database.
+function localBackend(): Backend {
+  const KEY_DOCS = "lc-docs";
+  const read = <T>(k: string, d: T): T => JSON.parse(localStorage.getItem(k) ?? "null") ?? d;
+  const docs = () => read<Record<string, DocRow>>(KEY_DOCS, {});
+  const write = (d: Record<string, DocRow>) => localStorage.setItem(KEY_DOCS, JSON.stringify(d));
+  return {
+    mode: "local",
+    session: async () => "local",
+    signIn: async () => null,
+    signOut: async () => {},
+    loadAll: async () => Object.values(docs()),
+    async put(row) {
+      const d = docs();
+      d[`${row.kind}/${row.id}`] = row;
+      write(d);
+    },
+    async remove(kind, id) {
+      const d = docs();
+      delete d[`${kind}/${id}`];
+      write(d);
+    },
+    subscribe: () => () => {},
+    presence(user, onSync) {
+      return (page) => onSync([{ user, page, self: true }]);
+    },
+    uploadImage: (_name, file) =>
+      new Promise((resolve) => {
+        const r = new FileReader();
+        r.onload = () => resolve(r.result as string);
+        r.readAsDataURL(file);
+      }),
+    imageUrl: async (key) => key,
+    snapshots: async () => (await idb<SnapshotRow & { project?: Project }>("all")).map(({ project: _, ...r }) => r).sort((x, y) => y.id - x.id),
+    async saveSnapshot(row, project) {
+      const last = (await idb<SnapshotRow>("all")).reduce((m, r) => Math.max(m, r.id), 0);
+      const full = { ...row, id: last + 1, created_at: new Date().toISOString(), created_by: "local" };
+      await idb("put", { ...full, project });
+      return full;
+    },
+    snapshotProject: async (id) => ((await idb<{ project: Project }>("get", id))[0]?.project ?? null),
+    async sendToUnreal(row, bundle) {
+      const r = await fetch("/__unreal/send", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ snapshot: row, bundle }) });
+      if (!r.ok) throw new Error((await r.json().catch(() => null))?.error ?? "Проект Unreal недоступен");
+    },
+    async unrealStatus() {
+      try {
+        const r = await fetch("/__unreal/status");
+        return r.ok ? ((await r.json()) as UnrealStatus) : { linked: false, sent: null, imported: null };
+      } catch {
+        return { linked: false, sent: null, imported: null };
+      }
+    },
+  };
+}
+
+// The dev server works locally unless ?remote is given; the published site uses Supabase unless ?local.
+const params = new URLSearchParams(location.search);
+const local = params.has("local") || (import.meta.env.DEV && !params.has("remote")) || !URL || !KEY;
+export const backend: Backend = local ? localBackend() : supabaseBackend(createClient(URL!, KEY!));
