@@ -76,7 +76,6 @@ function Login() {
           <div className="space-y-1.5">
             <Label htmlFor="email">Почта</Label>
             <Input id="email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoFocus />
-            <p className="text-xs text-muted-foreground">Пароль не нужен: придёт письмо со ссылкой для входа.</p>
           </div>
         ) : (
           <div className="space-y-1.5">
