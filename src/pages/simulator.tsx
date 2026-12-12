@@ -1,5 +1,6 @@
+import { DragNumber } from "@/components/drag-number";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUpRight, Check, ChevronDown, Flag as FlagIcon, Play, RotateCcw, SkipForward, Sun } from "lucide-react";
+import { ArrowLeft, ArrowRight, Pause, ArrowUpRight, Check, ChevronDown, Flag as FlagIcon, Play, RotateCcw, SkipForward, Timer, Sun } from "lucide-react";
 import { ConceptIcon, PageHeader, Speaker, TileCommand, TileView } from "@/components/common";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -20,7 +21,47 @@ import { cn } from "@/lib/utils";
 const CELL = 96;
 
 // The game keeps its conversation in the engine; the page keeps what it showed, so leaving and coming back resumes it.
-let saved: { setup: SimSetup; state: SimState | null; key: string } | null = null;
+// Each engine call can return a placement and several lines together.
+// Keep engine snapshots immutable so replay never executes a move twice.
+interface Frame { result: SimState; end: number; tiles: number }
+interface Playback { frames: Frame[]; index: number; paused: boolean; round: number }
+const emptyPlayback: Playback = { frames: [], index: 0, paused: false, round: 0 };
+
+function appendSteps(playback: Playback, result: SimState, reset = false): Playback {
+  const frames = reset ? [] : playback.frames.slice();
+  const index = frames.length;
+  const previous = frames.at(-1)?.result;
+  let tiles = previous?.played.length ?? 0;
+  for (let i = previous?.log.length ?? 0; i < result.log.length; i++) {
+    const entry = result.log[i];
+    if (entry.kind === "event") {
+      if (entry.event !== "NpcPlays" && entry.event !== "PlayerPlays") continue;
+      tiles++;
+    }
+    frames.push({ result, end: i + 1, tiles });
+  }
+  // Attach trailing diagnostics to the last visible action.
+  if (frames.length === index) frames.push({ result, end: result.log.length, tiles: result.played.length });
+  else frames[frames.length - 1].end = result.log.length;
+  return { frames, index, paused: reset ? false : playback.paused, round: playback.round + Number(reset) };
+}
+
+function visibleState(frame?: Frame): SimState | null {
+  if (!frame) return null;
+  const { result, end, tiles } = frame;
+  if (end === result.log.length) return result;
+  const played = result.played.slice(0, tiles);
+  const log = result.log.slice(0, end);
+  const pending = result.log.slice(end).find((l) => l.kind === "learn")?.tile;
+  return {
+    ...result, played, log,
+    learned: result.learned.filter((id) => id !== pending),
+    npcTiles: result.npcTiles.filter((t) => t.id !== pending),
+    hand: result.hand.map((h) => ({ ...h, used: played.some((t) => t.id === h.id) })),
+  };
+}
+
+let saved: { setup: SimSetup; playback: Playback; key: string } | null = null;
 
 // Line texts by their base text, for showing the log in another language without replaying it.
 function translations(p: Project, lang: string) {
@@ -66,7 +107,10 @@ export function SimulatorPage() {
       flags: s.flags.length ? s.flags : sorted(p.flags).filter((f) => f.initial).map((f) => f.name),
     }));
   }, [npcs.length]); // eslint-disable-line react-hooks/exhaustive-deps
-  const [state, setState] = useState<SimState | null>(() => saved?.state ?? null);
+  const [playback, setPlayback] = useState<Playback>(() => saved?.playback ?? emptyPlayback);
+  const { frames, index, paused, round } = playback;
+  const state = useMemo(() => visibleState(frames[index]), [frames, index]);
+  const replaying = index < frames.length - 1;
   const [lang, setLang] = useState(() => localStorage.getItem("lc-sim-lang") ?? "");
   useEffect(() => localStorage.setItem("lc-sim-lang", lang), [lang]);
   const tr = useMemo(() => translations(p, lang), [p.npcs, lang]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -77,7 +121,7 @@ export function SimulatorPage() {
   const built = useMemo(() => buildSheets(p), [p]);
   const key = useMemo(() => JSON.stringify(built.sheets), [built]);
   const [startedKey, setStartedKey] = useState(() => saved?.key ?? "");
-  useEffect(() => { saved = { setup, state, key: startedKey }; }, [setup, state, startedKey]);
+  useEffect(() => { saved = { setup, playback, key: startedKey }; }, [setup, playback, startedKey]);
   const changed = !!state && startedKey !== key;
   const logEnd = useRef<HTMLDivElement>(null);
 
@@ -89,11 +133,11 @@ export function SimulatorPage() {
       const r = await engine.simStart(built.sheets, { ...s, language: "" });
       setStartedKey(key);
       if (r.issues) {
-        setState(null);
+        setPlayback(emptyPlayback);
         setError(`Сначала исправьте ошибки (${r.issues.length}) на странице «Снимки»`);
         return;
       }
-      setState(r);
+      setPlayback((old) => appendSteps(old, r, true));
     } catch (e) {
       console.error("simulator", e);
       setError("Не удалось запустить симулятор. Попробуйте ещё раз.");
@@ -104,32 +148,47 @@ export function SimulatorPage() {
 
   const conversation = (newCycle: boolean) => {
     if (!state) return start();
+    if (replaying || starting) return;
     const next = { ...setup, playerTiles: state.playerKnows, newCycle, cycle: newCycle ? state.cycle + 1 : setup.cycle };
     const r = engine.simConversation(next);
     setSetup({ ...next, newCycle: false, flags: r?.flags ?? next.flags, cycle: r?.cycle ?? next.cycle });
     setSelected(null);
-    if (r) setState(r);
+    if (r) setPlayback((old) => appendSteps(old, r, true));
   };
 
-  // NPC answers after a short pause, as in the game.
+  const [delay, setDelay] = useState(() => {
+    const ms = Number(localStorage.getItem("lc-sim-delay") ?? 650);
+    return Number.isFinite(ms) ? Math.max(0, Math.min(ms, 5000)) : 650;
+  });
+  useEffect(() => { localStorage.setItem("lc-sim-delay", String(delay)); }, [delay]);
+  const canAdvance = !!state && !state.error && !starting && (replaying || state.turn === "Npc");
+  const step = (direction: -1 | 1, manual: boolean) => {
+    if (starting || (direction === -1 ? index === 0 : !canAdvance)) return;
+    setSelected(null);
+    if (direction < 0 || replaying) {
+      setPlayback({ ...playback, index: index + direction, paused: manual });
+    } else {
+      const next = engine.simNpc();
+      if (next) setPlayback(appendSteps({ ...playback, paused: manual }, next));
+    }
+  };
   useEffect(() => {
-    if (state?.turn !== "Npc" || state.error) return;
-    const t = setTimeout(() => {
-      const r = engine.simNpc();
-      if (r) setState(r);
-    }, 650);
+    if (paused || !canAdvance) return;
+    const t = setTimeout(() => step(1, false), delay);
     return () => clearTimeout(t);
-  }, [state]);
+    // Only restart the clock on a step or a playback setting change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [playback, delay, canAdvance]);
 
   useEffect(() => {
     logEnd.current?.scrollIntoView({ block: "end", behavior: "smooth" });
-  }, [state?.log.length]);
+  }, [index, round]);
 
   const play = (m: SimMove, id = selected) => {
-    if (!id) return;
+    if (!id || replaying || starting || state?.turn !== "Player") return;
     const r = engine.simPlayer(id, { x: m.x, y: m.y, turns: m.turns });
     setSelected(null);
-    if (r) setState(r);
+    if (r) setPlayback((old) => appendSteps(old, r));
   };
 
   // Dragging works as in the game (ChronicleDialogueWidget): the tile follows the cursor,
@@ -215,6 +274,11 @@ export function SimulatorPage() {
           <ToggleGroupItem value="base" className="px-2.5">RU</ToggleGroupItem>
           {languagesOf(p).map((l) => <ToggleGroupItem key={l} value={l} className="px-2.5">{l.toUpperCase()}</ToggleGroupItem>)}
         </ToggleGroup>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <Timer className="size-4 text-muted-foreground" aria-label="Пауза между шагами" />
+          <DragNumber value={delay} min={0} max={5000} step={50} pixelsPerStep={4} suffix=" мс"
+            onChange={setDelay} className="w-20" title="Пауза между шагами. Тяните влево или вправо или нажмите для ввода" />
+        </div>
         <Button size="sm" disabled={starting} onClick={() => start()}><Play /> {state ? "Заново" : "Начать"}</Button>
       </PageHeader>
 
@@ -231,16 +295,16 @@ export function SimulatorPage() {
           {state && !state.error && (
             <>
               <div className="flex items-center gap-2 border-b bg-background px-5 py-2.5 text-xs text-stone-500">
-                <TurnBadge state={state} />
+                {replaying ? <Badge variant="secondary">Шаг {index + 1}</Badge> : <TurnBadge state={state} />}
                 <span className="rounded-md bg-stone-100 px-2 py-0.5">{PHASE_LABEL[state.phase]}, цикл {state.cycle}</span>
                 {state.flags.map((f) => <span key={f} className="rounded-md bg-stone-100 px-2 py-0.5 font-mono">{f}</span>)}
                 <div className="ml-auto flex gap-1.5">
-                  <Button size="xs" variant="outline" onClick={() => conversation(false)}><RotateCcw /> Новый разговор</Button>
-                  <Button size="xs" variant="outline" onClick={() => conversation(true)}><SkipForward /> Новый цикл</Button>
+                  <Button size="xs" variant="outline" disabled={replaying || starting} onClick={() => conversation(false)}><RotateCcw /> Новый разговор</Button>
+                  <Button size="xs" variant="outline" disabled={replaying || starting} onClick={() => conversation(true)}><SkipForward /> Новый цикл</Button>
                 </div>
               </div>
               <FitBoard>
-                <Board p={p} state={state} grid={grid} moves={hand?.moves ?? []} selected={hand} onPlay={(m) => play(m)} drag={drag?.active ? { turns: drag.turns, snap: dragSnap } : null} />
+                <Board key={round} p={p} state={state} grid={grid} moves={hand?.moves ?? []} selected={hand} onPlay={(m) => play(m)} drag={drag?.active ? { turns: drag.turns, snap: dragSnap } : null} />
               </FitBoard>
               {drag?.active && dragHand && (() => {
                 const u = unit();
@@ -251,7 +315,7 @@ export function SimulatorPage() {
                     <div className="-translate-x-1/2 -translate-y-1/2" style={{ width: half * 4, height: half * 2 }}>
                       <div className="relative size-full transition-transform duration-150 ease-out" style={{ transform: `rotate(${drag.angle}deg) scale(1.04)` }}>
                         <Piece p={p} half={half} x={0} y={0} turns={0} a={dragHand.a} b={dragHand.b} upright={drag.angle}
-                          className={cn("border-[var(--tile-border)] bg-[var(--tile)] shadow-2xl", dragSnap?.valid ? "ring-2 ring-emerald-500" : "")} />
+                          className={cn("border-[var(--tile-border)] tile-checker shadow-2xl", dragSnap?.valid ? "ring-2 ring-emerald-500" : "")} />
                       </div>
                     </div>
                   </div>
@@ -262,7 +326,7 @@ export function SimulatorPage() {
                 <HandRow label="Игрок">
                   {state.hand.map((h) => {
                     const tile = tileByGameId(p, h.id);
-                    const can = state.turn === "Player" && !h.used && h.moves.length > 0;
+                    const can = !replaying && !starting && state.turn === "Player" && !h.used && h.moves.length > 0;
                     return (
                       <button
                         key={h.id}
@@ -294,9 +358,30 @@ export function SimulatorPage() {
 
         <aside className="flex w-[24rem] shrink-0 flex-col border-l bg-background">
           <div className="flex-1 space-y-2 overflow-y-auto p-3">
-            {state?.log.map((l, i) => <LogItem key={i} p={p} npc={state.npc} log={l} groups={built.groups} say={say} />)}
+            {state?.log.map((l, i) => <div key={round + "-" + i} className={cn("sim-entry", l.speaker === PLAYER && "sim-mine")}>
+              <LogItem p={p} npc={state.npc} log={l} groups={built.groups} say={say} />
+            </div>)}
+            {/* While the step timer runs: three dots hop one after another, the last one lands as the next step comes. */}
+            {!paused && canAdvance && delay >= 150 && (
+              <div key={`${round}-${index}-${state?.log.length}`} className="sim-typing" style={{ "--typing": `${delay}ms` } as React.CSSProperties} aria-label="Следующий шаг">
+                <span /><span /><span />
+              </div>
+            )}
             <div ref={logEnd} />
           </div>
+          {state && !state.error && (
+            <div className="flex shrink-0 items-center gap-1 border-t px-3 py-2">
+              <span className="mr-auto text-xs tabular-nums text-muted-foreground">Шаг {index + 1}</span>
+              <Button variant="ghost" size="icon-sm" title="Предыдущий шаг" aria-label="Предыдущий шаг"
+                disabled={index === 0 || starting || !!drag} onClick={() => step(-1, true)}><ArrowLeft /></Button>
+              <Button variant="outline" size="icon-sm" title={paused ? "Продолжить" : "Пауза"} aria-label={paused ? "Продолжить" : "Пауза"}
+                disabled={starting || (!replaying && state.turn === "Finished")} onClick={() => setPlayback({ ...playback, paused: !paused })}>
+                {paused ? <Play /> : <Pause />}
+              </Button>
+              <Button variant="ghost" size="icon-sm" title="Следующий шаг" aria-label="Следующий шаг"
+                disabled={!canAdvance || !!drag} onClick={() => step(1, true)}><ArrowRight /></Button>
+            </div>
+          )}
         </aside>
       </div>
     </>
@@ -357,7 +442,7 @@ function Piece({ p, half, x, y, turns, a, b, className, upright = 0, style, ...r
           <span className="flex -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-1.5 transition-transform duration-150 ease-out"
             style={{ width: CELL - 14, zoom: k, rotate: `${-upright}deg` }}>
             <ConceptIcon concept={concept(c)} className="size-10" />
-            <span className="w-full truncate text-center text-xs leading-none font-medium text-[var(--tile-fg)]">{concept(c)?.name}</span>
+            <span className="w-full truncate text-center text-xs leading-none font-medium text-[var(--tile-caption)]">{concept(c)?.name}</span>
           </span>
         </span>
       ))}
@@ -371,8 +456,7 @@ function Board({ p, state, grid, moves, selected, onPlay, drag }: {
 }) {
   const blocked = new Set(state.blocked.map(([x, y]) => `${x},${y}`));
   const half = CELL / 2;
-  const fresh = useRef(state.played.length);
-  useEffect(() => { fresh.current = state.played.length; });
+
   const piece = (key: string, x: number, y: number, turns: number, a: string, b: string, cls: string, extra?: React.HTMLAttributes<HTMLDivElement>) =>
     <Piece key={key} p={p} half={half} x={x} y={y} turns={turns} a={a} b={b} className={cls} {...extra} />;
   return (
@@ -385,8 +469,8 @@ function Board({ p, state, grid, moves, selected, onPlay, drag }: {
           )),
         )}
         {state.played.map((t: SimPlaced, i) =>
-          piece(`p${i}`, t.x, t.y, t.turns, t.a, t.b, cn("border-[var(--tile-border)] bg-[var(--tile)] shadow-md", t.npc ? "" : "ring-2 ring-sky-500/70 ring-inset",
-            i >= fresh.current && "animate-[lc-place_180ms_ease-out]")),
+          piece(`p${i}`, t.x, t.y, t.turns, t.a, t.b, cn("border-[var(--tile-border)] tile-checker shadow-md", t.npc ? "" : "ring-2 ring-sky-500/70 ring-inset",
+            "sim-placement", !t.npc && "sim-mine")),
         )}
         {/* While dragging: the places that fit this turn, faintly, and the shadow where the tile would land. */}
         {drag && selected && moves.filter((m) => m.turns === drag.turns).map((m, i) => (
@@ -395,10 +479,10 @@ function Board({ p, state, grid, moves, selected, onPlay, drag }: {
         ))}
         {drag?.snap && selected &&
           piece("snap", drag.snap.x, drag.snap.y, drag.snap.turns, selected.a, selected.b,
-            cn("pointer-events-none border-[3px] bg-[var(--tile)]", drag.snap.valid ? "border-emerald-500 opacity-60" : "border-red-500 opacity-35"))}
+            cn("pointer-events-none border-[3px] tile-checker", drag.snap.valid ? "border-emerald-500 opacity-60" : "border-red-500 opacity-35"))}
         {!drag && selected && moves.map((m, i) =>
           piece(`m${i}`, m.x, m.y, m.turns, selected.a, selected.b,
-            "cursor-pointer border-2 border-dashed border-sky-500 bg-sky-100/60 opacity-45 transition-opacity hover:opacity-100 dark:bg-sky-400/15",
+            "tile-checker cursor-pointer border-2 border-dashed border-sky-500 opacity-45 transition-opacity hover:opacity-100",
             { onClick: () => onPlay(m) }),
         )}
       </div>

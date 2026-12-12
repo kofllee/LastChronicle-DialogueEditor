@@ -22,11 +22,35 @@ export function useImage(key?: string) {
   return url;
 }
 
+// Only tint transparent monochrome artwork. Never modify the uploaded texture.
+const stencilCache = new Map<string, boolean>();
+function isStencil(image: HTMLImageElement) {
+  const cached = stencilCache.get(image.src);
+  if (cached !== undefined) return cached;
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 64;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx) return false;
+  ctx.drawImage(image, 0, 0, 64, 64);
+  const pixels = ctx.getImageData(0, 0, 64, 64).data;
+  let transparent = false, min = 255, max = 0;
+  for (let i = 0; i < pixels.length; i += 4) {
+    if (pixels[i + 3] < 32) { transparent = true; continue; }
+    min = Math.min(min, pixels[i], pixels[i + 1], pixels[i + 2]);
+    max = Math.max(max, pixels[i], pixels[i + 1], pixels[i + 2]);
+  }
+  const stencil = transparent && (min >= 225 || max <= 30);
+  if (stencilCache.size >= 256) stencilCache.clear();
+  stencilCache.set(image.src, stencil);
+  return stencil;
+}
+
 export function ConceptIcon({ concept, className }: { concept?: Concept; className?: string }) {
   const url = useImage(concept?.image);
   return (
-    <span className={cn("inline-flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-md bg-[var(--tile-icon)] text-[var(--tile-icon-fg)]", className)}>
-      {url ? <img src={url} alt="" className="size-full object-contain p-0.5" draggable={false} /> : <span className="text-[0.7em] font-semibold">{concept?.name.slice(0, 2) ?? "?"}</span>}
+    <span className={cn("inline-flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-md concept-icon", className)}>
+      {url ? <img key={url} crossOrigin="anonymous" src={url} alt="" className="size-full object-contain p-0.5" draggable={false}
+        onLoad={({ currentTarget }) => currentTarget.classList.toggle("concept-stencil", isStencil(currentTarget))} /> : <span className="text-[0.7em] font-semibold">{concept?.name.slice(0, 2) ?? "?"}</span>}
     </span>
   );
 }
@@ -45,19 +69,19 @@ export function TileView({ tile, size = "md", vertical, className }: { tile?: Ti
   const half = (c?: Concept) => (
     <span className={cn("flex shrink-0 flex-col items-center justify-center gap-1 px-1", z.half)}>
       <ConceptIcon concept={c} className={z.icon} />
-      <span className={cn("w-full truncate text-center leading-none font-medium text-[var(--tile-fg)]", z.text)}>{c?.name ?? "?"}</span>
+      <span className={cn("w-full truncate text-center leading-none font-medium text-[var(--tile-caption)]", z.text)}>{c?.name ?? "?"}</span>
     </span>
   );
   return (
     <span
       className={cn(
-        "inline-flex shrink-0 items-center rounded-lg border border-[var(--tile-border)] bg-[var(--tile)] shadow-[0_1px_0_var(--tile-border)]",
+        "inline-flex shrink-0 items-center overflow-hidden rounded-lg border border-[var(--tile-border)] tile-checker shadow-[0_1px_0_var(--tile-border)]",
         vertical && "flex-col",
         className,
       )}
     >
       {half(a)}
-      <span className={cn("bg-[var(--tile-border)]", vertical ? "h-px w-3/4" : "my-2.5 w-px self-stretch")} />
+      <span className={cn("bg-[var(--tile-border)]", vertical ? "h-px w-full" : "w-px self-stretch")} />
       {half(b)}
     </span>
   );

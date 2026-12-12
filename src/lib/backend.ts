@@ -66,6 +66,7 @@ export interface EditorLocation {
   label?: string;
   editing?: boolean;
   caret?: number;
+  anchor?: number;
   pointer?: { row: string; x: number; y: number };
 }
 
@@ -281,8 +282,8 @@ function supabaseBackend(sb: SupabaseClient): Backend {
             const meta = metas.reduce<(typeof metas)[number] | undefined>((recent, item) =>
               !recent || (item.updatedAt ?? 0) >= (recent.updatedAt ?? 0) ? item : recent, undefined);
             if (!meta || typeof meta.name !== "string" || typeof meta.page !== "string") return [];
-            const { page, row, field, label, editing, caret, pointer } = meta;
-            return [{ id, name: meta.name, avatar: googleAvatar(meta.avatar), page, row, field, label, editing, caret, pointer, self: id === user.id }];
+            const { page, row, field, label, editing, caret, anchor, pointer } = meta;
+            return [{ id, name: meta.name, avatar: googleAvatar(meta.avatar), page, row, field, label, editing, caret, anchor, pointer, self: id === user.id }];
           }));
         })
         .subscribe((status, error) => {
@@ -319,7 +320,7 @@ function supabaseBackend(sb: SupabaseClient): Backend {
       return {
         track(next) {
           if (location.page === next.page && location.row === next.row && location.field === next.field &&
-              location.label === next.label && location.editing === next.editing && location.pointer === next.pointer && location.caret === next.caret) return;
+              location.label === next.label && location.editing === next.editing && location.pointer === next.pointer && location.caret === next.caret && location.anchor === next.anchor) return;
           if (location.page !== next.page || location.row !== next.row || location.field !== next.field || location.editing !== next.editing) updatedAt = Date.now();
           location = next;
           schedule();

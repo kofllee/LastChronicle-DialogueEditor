@@ -1,6 +1,7 @@
 import { openMenu } from "@/components/context-menu";
-import { Copy, ImageOff } from "lucide-react";
-import { type CSSProperties, useRef, useState } from "react";
+import { setChecker, useChecker } from "@/lib/settings";
+import { Copy, ImageOff, RotateCcw } from "lucide-react";
+import { useRef, useState } from "react";
 import { ImageUp, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { ConceptIcon, PageHeader } from "@/components/common";
@@ -23,8 +24,8 @@ async function toPng(file: File): Promise<Blob> {
 }
 
 export function ConceptsPage() {
-  const [color, setColor] = useState(() => localStorage.getItem("lc-concept-background") || "#808080");
-  const checker = { "--checker": color } as CSSProperties;
+  const { color, mode } = useChecker();
+  const themeLabel = mode === "dark" ? "тёмной темы" : "светлой темы";
   const p = useProject();
   const [, target, field] = useRoute();
   const { set, update, remove } = useStore();
@@ -41,18 +42,18 @@ export function ConceptsPage() {
   return (
     <>
       <PageHeader title="Концепты">
-        <label className="relative flex cursor-pointer items-center gap-2 rounded-md border px-2 py-1 text-xs hover:bg-accent focus-within:ring-2 focus-within:ring-ring" style={checker}>
+        <label className="relative flex cursor-pointer items-center gap-2 rounded-md border px-2 py-1 text-xs hover:bg-accent focus-within:ring-2 focus-within:ring-ring">
           <span className="concept-checker size-5 rounded-sm" />
           Фон
           <input type="color" value={color} className="absolute inset-0 size-full cursor-pointer opacity-0"
-            onChange={(event) => {
-              setColor(event.target.value);
-              localStorage.setItem("lc-concept-background", event.target.value);
-            }} />
+            aria-label={"Фон " + themeLabel} title={"Фон " + themeLabel}
+            onChange={(event) => setChecker(event.target.value)} />
         </label>
+        <Button size="icon-sm" variant="ghost" title={"Сбросить фон " + themeLabel}
+          aria-label={"Сбросить фон " + themeLabel} onClick={() => setChecker()}><RotateCcw /></Button>
         <AddButton onClick={add}>Концепт</AddButton>
       </PageHeader>
-      <div className="flex-1 overflow-auto p-6" style={checker}>
+      <div className="flex-1 overflow-auto p-6">
         <div className="grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-3">
           {list.map((c) => (
             <ConceptCard
@@ -112,7 +113,7 @@ function ConceptCard({ concept: c, languages, reveal, dupName, dupId, onChange, 
       }}
     >
       <button className="relative flex shrink-0" onClick={() => file.current?.click()} aria-label="Загрузить иконку">
-        <ConceptIcon concept={c} className="concept-preview size-20 rounded-lg" />
+        <ConceptIcon concept={c} className="size-20 rounded-lg" />
         <span className="absolute inset-0 flex items-center justify-center rounded-lg bg-black/40 text-white opacity-0 transition-opacity group-hover:opacity-100">
           <ImageUp className="size-5" />
         </span>

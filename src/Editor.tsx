@@ -11,6 +11,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { ContextMenuHost } from "@/components/context-menu";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { remoteText, type Mark } from "@/lib/remote-text";
 import { editorTarget, focusEditorRow } from "@/lib/editor-focus";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { type EditorProfile, type Presence, backend } from "@/lib/backend";
@@ -141,10 +142,13 @@ function Shell() {
       const rowId = row?.dataset.editorRow ?? node?.dataset.id;
       const fields = node && field ? Array.from(node.querySelectorAll("input, textarea, select, button, [contenteditable='true']")) : [];
       const fieldIndex = field ? fields.indexOf(field) : -1;
-      const code = row?.dataset.editorRow === "dialogue-text" ? EditorView.findFromDOM(element as HTMLElement) : null;
-      const caret = code?.state.selection.main.head;
-      const fieldKey = section ? "aside" : code ? "text" : field?.dataset.editorField ?? (cell ? String(cell.cellIndex) : fieldIndex >= 0 ? "node-" + fieldIndex : undefined);
-      setLocation({ page: pageKey, row: rowId, field: fieldKey, caret, label: code ? "Текст · строка " + code.state.doc.lineAt(caret!).number : rowId ? label || (node ? "Выделена нода" : undefined) : undefined, editing: event.type === "input" || event.type === "change" });
+      const code = field?.closest(".cm-editor") ? EditorView.findFromDOM(field) : null;
+      const native = field instanceof HTMLTextAreaElement || (field instanceof HTMLInputElement && field.type !== "password") ? field : null;
+      const backwards = native?.selectionDirection === "backward";
+      const caret = code?.state.selection.main.head ?? (backwards ? native?.selectionStart : native?.selectionEnd) ?? undefined;
+      const anchor = code?.state.selection.main.anchor ?? (backwards ? native?.selectionEnd : native?.selectionStart) ?? undefined;
+      const fieldKey = field?.closest<HTMLElement>("[data-editor-field]")?.dataset.editorField ?? (section ? "aside" : code ? "text" : undefined) ?? (cell ? String(cell.cellIndex) : fieldIndex >= 0 ? "node-" + fieldIndex : undefined);
+      setLocation({ page: pageKey, row: rowId, field: fieldKey, caret, anchor, label: code && !section ? "Текст · строка " + code.state.doc.lineAt(caret!).number : rowId ? label || (node ? "Выделена нода" : undefined) : undefined, editing: event.type === "input" || event.type === "change" });
 
     };
     let idle: ReturnType<typeof setTimeout> | undefined;
@@ -174,10 +178,11 @@ function Shell() {
     };
     const selection = () => {
       const active = document.activeElement;
-      if (active && area.contains(active) && active.closest('[data-editor-row="dialogue-text"]'))
+      if (active && area.contains(active) && active.matches("input, textarea, [contenteditable=true]"))
         active.dispatchEvent(new Event("editor-caret", { bubbles: true }));
     };
-    document.addEventListener("selectionchange", selection);
+    document.addEventListener("selectionchange", selection, true);
+    area.addEventListener("select", selection, true);
     area.addEventListener("editor-caret", trackFocus);
     document.addEventListener("pointermove", point, true);
     area.addEventListener("pointerleave", clearPointer);
@@ -191,7 +196,8 @@ function Shell() {
     area.addEventListener("focusout", leave);
     return () => {
       clearPointer();
-      document.removeEventListener("selectionchange", selection);
+      document.removeEventListener("selectionchange", selection, true);
+      area.removeEventListener("select", selection, true);
       area.removeEventListener("editor-caret", trackFocus);
       document.removeEventListener("pointermove", point, true);
       area.removeEventListener("pointerleave", clearPointer);
@@ -322,15 +328,18 @@ function Shell() {
 function EditingBadges({ peers, page }: { peers: Presence[]; page: string }) {
   const key = JSON.stringify(peers.filter((p) => p.page === page && (p.row || p.pointer)));
   const graph = page.startsWith("npc/");
+  const project = useStore((s) => s.project);
+  const [marks, setMarks] = useState<Mark[]>([]);
   const [cursors, setCursors] = useState<{ peer: Presence; top: number; left: number; caret?: number }[]>([]);
   const [badges, setBadges] = useState<{ top: number; left: number; peers: Presence[] }[]>([]);
   useEffect(() => {
     const editors = JSON.parse(key) as Presence[];
-    if (!editors.length) { setBadges([]); setCursors([]); return; }
+    if (!editors.length) { setBadges([]); setCursors([]); setMarks([]); return; }
     let frame = 0;
     const position = () => {
       const groups = new Map<string, { top: number; left: number; peers: Presence[] }>();
       const points: typeof cursors = [];
+      const highlights: Mark[] = [];
       for (const p of editors) {
         const pointer = p.pointer;
         if (!p.reconnecting && pointer && typeof pointer.row === "string" && pointer.x >= 0 && pointer.x <= 1 && pointer.y >= 0 && pointer.y <= 1) {
@@ -343,7 +352,8 @@ function EditingBadges({ peers, page }: { peers: Presence[]; page: string }) {
             if (el.contains(document.elementFromPoint(left, top))) points.push({ peer: p, left, top });
           }
         }
-        if (!p.row || (points.at(-1)?.peer === p && (pointer?.row === p.row || pointer?.row === "grid:" + p.row))) continue;
+        if (!p.row) continue;
+        const pointing = points.at(-1)?.peer === p && (pointer?.row === p.row || pointer?.row === "grid:" + p.row);
         const row = editorTarget(p.row, undefined, graph);
         const field = editorTarget(p.row, p.field, graph);
         const tab = p.field && row?.querySelector<HTMLElement>('[data-editor-language="' + CSS.escape(p.field) + '"]');
@@ -351,16 +361,29 @@ function EditingBadges({ peers, page }: { peers: Presence[]; page: string }) {
         if (!target?.getClientRects().length || target.closest("[inert]")) continue;
         if (document.querySelector('[role="dialog"][data-editor-row]') && !target.closest('[role="dialog"]')) continue;
         let rect: Pick<DOMRect, "top" | "bottom" | "left" | "right"> = target.getBoundingClientRect();
-        if (p.row === "dialogue-text" && typeof p.caret === "number") {
-          const content = target.querySelector<HTMLElement>(".cm-content");
-          const view = content && EditorView.findFromDOM(content);
-          const pos = view?.coordsAtPos(Math.max(0, Math.min(p.caret, view.state.doc.length)));
-          if (!pos || pos.top < rect.top || pos.bottom > rect.bottom) continue;
-          rect = pos;
-          points.push({ peer: p, left: pos.left, top: pos.top, caret: pos.bottom - pos.top });
+        const viewport = target.closest(".react-flow, aside, .overflow-auto, .overflow-y-auto")?.getBoundingClientRect();
+        if (viewport && (rect.bottom < viewport.top || rect.top > viewport.bottom || rect.right < viewport.left || rect.left > viewport.right)) continue;
+        const firstMark = highlights.length;
+        if (row?.matches(".react-flow__node")) {
+          const r = row.getBoundingClientRect();
+          highlights.push({ left: r.left, top: r.top, width: r.width, height: r.height, color: hue(p.id), outline: true });
         }
+        if (typeof p.caret === "number" && Number.isSafeInteger(p.caret) && p.caret >= 0 && !p.reconnecting) {
+          const anchor = typeof p.anchor === "number" && Number.isSafeInteger(p.anchor) && p.anchor >= 0 ? p.anchor : p.caret;
+          const pos = remoteText(target, anchor, p.caret, hue(p.id), highlights);
+          if (pos && (!viewport || (pos.top >= viewport.top && pos.bottom <= viewport.bottom && pos.left >= viewport.left && pos.left <= viewport.right)) && pos.top >= rect.top && pos.bottom <= rect.bottom && pos.left >= rect.left && pos.left <= rect.right) {
+            rect = pos;
+            points.push({ peer: p, left: pos.left, top: pos.top, caret: pos.bottom - pos.top });
+          }
+        }
+        if (viewport) {
+          for (let i = firstMark; i < highlights.length; i++) {
+            const m = highlights[i];
+            m.clipPath = `inset(${Math.max(-3, viewport.top - m.top)}px ${Math.max(-3, m.left + m.width - viewport.right)}px ${Math.max(-3, m.top + m.height - viewport.bottom)}px ${Math.max(-3, viewport.left - m.left)}px)`;
+          }
+        }
+        if (pointing) continue;
         if (rect.bottom < 0 || rect.top > innerHeight || rect.right < 0 || rect.left > innerWidth) continue;
-        const viewport = target.closest("aside, .overflow-auto, .overflow-y-auto, .react-flow")?.getBoundingClientRect();
         if (viewport && (rect.bottom < viewport.top || rect.top > viewport.bottom || rect.right < viewport.left || rect.left > viewport.right)) continue;
         const top = Math.max(viewport?.top ?? 0, Math.round(rect.top - 18));
         const left = Math.min(innerWidth - 120, Math.max(0, Math.round(rect.left)));
@@ -369,6 +392,7 @@ function EditingBadges({ peers, page }: { peers: Presence[]; page: string }) {
         if (group) group.peers.push(p);
         else groups.set(slot, { top, left, peers: [p] });
       }
+      setMarks(highlights);
       setCursors(points);
       setBadges([...groups.values()]);
     };
@@ -378,7 +402,9 @@ function EditingBadges({ peers, page }: { peers: Presence[]; page: string }) {
     };
     position();
     const main = document.querySelector("main");
-    const observer = new MutationObserver(schedule);
+    const observer = new MutationObserver((entries) => {
+      if (entries.some((e) => e.target !== document.body || [...e.addedNodes, ...e.removedNodes].some((n) => n instanceof Element && n.matches("[role=dialog]")))) schedule();
+    });
     if (main) observer.observe(main, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style", "hidden"] });
     if (editors.some((p) => p.row?.startsWith("aside:Поле:") || p.pointer?.row.startsWith("grid:")))
       observer.observe(document.body, { childList: true });
@@ -390,8 +416,14 @@ function EditingBadges({ peers, page }: { peers: Presence[]; page: string }) {
       window.removeEventListener("scroll", schedule, true);
       window.removeEventListener("resize", schedule);
     };
-  }, [key, graph]);
+  }, [key, graph, project]);
   return createPortal(<>
+    {marks.map((m, i) => (
+      <div key={"mark-" + i} data-remote-mark={m.outline ? "node" : "text"} className="pointer-events-none fixed z-40"
+        style={{ clipPath: m.clipPath, top: m.top, left: m.left, width: m.width, height: m.height, ...(m.outline
+          ? { outline: "2px solid " + m.color, borderRadius: 12 }
+          : { background: m.color, opacity: 0.38 }) }} />
+    ))}
     {cursors.map(({ peer, top, left, caret }) => (
       <div key={peer.id + (caret ? "-caret" : "-mouse")} className="pointer-events-none fixed z-[55]" style={{ top, left, color: hue(peer.id) }}>
         {caret ? <div className="w-0.5 bg-current" style={{ height: caret }} /> : <>

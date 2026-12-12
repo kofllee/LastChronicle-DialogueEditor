@@ -244,10 +244,10 @@ function Grid({ cells, size, start, auto, p, first, onChange, onStart }: {
       {named ? (
         <>
           <ConceptIcon concept={concept(id)} className="size-[2.6em] rounded-[0.3em]" />
-          <span className="max-w-full truncate px-[0.2em] leading-none font-medium text-[var(--tile-fg)]">{concept(id)?.name}</span>
+          <span className="max-w-full truncate px-[0.2em] leading-none font-medium text-[var(--tile-caption)]">{concept(id)?.name}</span>
         </>
       ) : (
-        <span className={cn("font-semibold leading-none", auto ? "text-sky-600 dark:text-sky-300" : "text-[var(--tile-fg)]", !onStart && "text-[0.0001px]")}>{n}</span>
+        <span className={cn("font-semibold leading-none", auto ? "text-sky-600 dark:text-sky-300" : "text-[var(--tile-caption)]", !onStart && "text-[0.0001px]")}>{n}</span>
       )}
     </span>
   );
@@ -292,7 +292,7 @@ function Grid({ cells, size, start, auto, p, first, onChange, onStart }: {
       {start && placed(start,
         cn(
           "transition-[left,top,width,height,opacity] duration-100",
-          auto ? "border-dashed border-sky-500/70 bg-sky-400/10" : "border-[var(--tile-border)] bg-[var(--tile)] shadow-md",
+          auto ? "border-dashed border-sky-500/70 tile-checker" : "border-[var(--tile-border)] tile-checker shadow-md",
           onStart ? "cursor-grab touch-none" : "pointer-events-none",
           drag?.active && "opacity-25",
         ),
@@ -320,13 +320,13 @@ function Grid({ cells, size, start, auto, p, first, onChange, onStart }: {
           </button>
         ),
       )}
-      {shadow && placed(shadow.s, cn("pointer-events-none border-[3px] bg-[var(--tile)]", shadow.valid ? "border-emerald-500 opacity-60" : "border-red-500 opacity-35"))}
+      {shadow && placed(shadow.s, cn("pointer-events-none border-[3px] tile-checker", shadow.valid ? "border-emerald-500 opacity-60" : "border-red-500 opacity-35"))}
       {drag?.active && m && createPortal(
         // The tile under the cursor, drawn lying flat and turned as a whole, so a quarter turn animates.
         <div className="pointer-events-none fixed z-[100]" style={{ left: drag.x, top: drag.y }}>
           <div className="-translate-x-1/2 -translate-y-1/2" style={{ width: m.step * 2 - 1, height: m.step - 1 }}>
             <div className="size-full transition-transform duration-150 ease-out" style={{ transform: `rotate(${drag.angle}deg) scale(1.04)` }}>
-              <div className={cn("flex size-full rounded-[0.35em] border-2 border-[var(--tile-border)] bg-[var(--tile)] shadow-2xl [&>span]:-m-[2px]", shadow?.valid && "ring-2 ring-emerald-500")}>
+              <div className={cn("flex size-full rounded-[0.35em] border-2 border-[var(--tile-border)] tile-checker shadow-2xl [&>span]:-m-[2px]", shadow?.valid && "ring-2 ring-emerald-500")}>
                 {half(first?.a, 1, cellPx, drag.angle)}
                 <span className="w-px shrink-0" />
                 {half(first?.b, 2, cellPx, drag.angle)}

@@ -65,7 +65,9 @@ export function parseCsv(text: string): string[][] {
 }
 
 export async function projectFromSheets(sheets: Record<string, string>): Promise<{ project: Project; parsed: Parsed }> {
-  const parsed = await engine.parse(sheets);
+  // The game ignores the Player sheet. It stores the simulator's starting hand.
+  const { [PLAYER]: hand, ...gameSheets } = sheets;
+  const parsed = await engine.parse(gameSheets);
   const p = emptyProject();
 
   const characterLanguages = translationColumns(sheets.Characters, "id", "Name").filter((lang) => lang !== "en");
@@ -112,6 +114,18 @@ export async function projectFromSheets(sheets: Record<string, string>): Promise
   const cond = (c: string) => c.replace(/(knows|npcKnows):([\p{L}\p{N}]+_[\p{L}\p{N}]+)/gu, (_, k, id) => `${k}:${label(id)}`);
   const byPriority = <T extends { priority: number }>(rows: T[]) => [...rows].sort((a, b) => b.priority - a.priority);
 
+  if (hand && p.npcs[PLAYER]) {
+    const entries = parseCsv(hand);
+    const header = entries.findIndex((r) => r[0]?.trim().toLowerCase() === "tile");
+    const keys = new Map([...tileByGameId.keys()].map((id) => [label(id), id]));
+    if (header >= 0) for (const [index, cells] of entries.entries()) {
+      if (index <= header || !cells[0]?.trim()) continue;
+      const key = cells[0].trim();
+      const tile = tileByGameId.get(keys.get(key) ?? key);
+      if (tile) p.npcs[PLAYER].knows.push({ id: uid(), tile, condition: cells[1]?.trim() ?? "" });
+      else parsed.issues.push({ severity: "error", sheet: PLAYER, row: index + 1, column: "Tile", message: "Неизвестная фишка: " + key });
+    }
+  }
   for (const r of byPriority(parsed.knows))
     p.npcs[r.npc]?.knows.push({ id: uid(), tile: tileByGameId.get(r.value) ?? "", condition: cond(r.condition) });
   for (const r of byPriority(parsed.learnable))

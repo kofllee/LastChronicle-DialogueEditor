@@ -231,7 +231,31 @@
   .react-flow__edge-path { transition: d 220ms cubic-bezier(.2,.7,.2,1); }
   main > * { animation: page-in 160ms ease-out; }
   @keyframes page-in { from { opacity: 0; transform: translateY(2px); } }
-  @keyframes lc-place { from { opacity: .75; transform: scale(1.12); } }
+  .sim-entry { --entry-x: -7px; animation: sim-entry 240ms cubic-bezier(.2,.7,.2,1) both; }
+  .sim-entry.sim-mine { --entry-x: 7px; }
+  .sim-placement { --drop-y: -22px; animation: sim-drop 320ms cubic-bezier(.2,.7,.2,1) both; }
+  .sim-placement.sim-mine { --drop-y: 22px; }
+  /* Typing dots of the simulator: each dot takes a third of the step timer, rises bigger and falls back. */
+  .sim-typing { display: flex; gap: 5px; align-items: flex-end; height: 22px; padding: 0 8px; animation: sim-entry 200ms ease-out both; }
+  .sim-typing span {
+    width: 6px; height: 6px; border-radius: 9999px; background: var(--color-stone-400);
+    animation: sim-hop var(--typing) linear both;
+  }
+  .sim-typing span:nth-child(2) { animation-delay: calc(var(--typing) / 3); }
+  .sim-typing span:nth-child(3) { animation-delay: calc(var(--typing) * 2 / 3); }
+  @keyframes sim-hop {
+    0% { transform: none; animation-timing-function: cubic-bezier(.3,0,.3,1); }
+    16.6% { transform: translateY(-7px) scale(1.45); background: var(--color-stone-500); animation-timing-function: cubic-bezier(.5,0,.7,1); }
+    33.3%, 100% { transform: none; }
+  }
+  @keyframes sim-entry {
+    from { opacity: 0; transform: translate(var(--entry-x), 6px); }
+  }
+  @keyframes sim-drop {
+    0% { opacity: 0; transform: translateY(var(--drop-y)) scale(1.07); }
+    72% { opacity: 1; transform: translateY(1px) scale(.98); }
+    100% { transform: none; }
+  }
 }
 .cm-tooltip.cm-tooltip-lint { background: var(--popover) !important; color: var(--popover-foreground) !important; border: 1px solid var(--border) !important; border-radius: 8px; padding: 2px; box-shadow: 0 10px 30px -10px rgb(0 0 0 / 0.35); }
 .cm-tooltip-lint .cm-diagnostic { font-family: var(--font-sans, ui-sans-serif); font-size: 0.8125rem; padding: 4px 8px 4px 10px; border-left-width: 3px; }
@@ -259,11 +283,7 @@
     --muted: oklch(0.95 0.005 80);
     --border: oklch(0.86 0.008 80);
     --input: oklch(0.84 0.008 80);
-    --tile: #f6f1e7;
-    --tile-border: #d6cfc0;
-    --tile-fg: #3f3a33;
-    --tile-icon: #e8dfcd;
-    --tile-icon-fg: #5c5346;
+    --tile-border: #a1a1a1;
   }
   .dark {
     --canvas: oklch(0.16 0.004 60);
@@ -276,11 +296,7 @@
     --muted: oklch(0.3 0.007 60);
     --border: oklch(0.36 0.008 60);
     --input: oklch(0.4 0.009 60);
-    --tile: oklch(0.34 0.014 75);
-    --tile-border: oklch(0.44 0.018 75);
-    --tile-fg: oklch(0.94 0.01 80);
-    --tile-icon: oklch(0.86 0.02 80);
-    --tile-icon-fg: #5c5346;
+    --tile-border: #555;
   }
 }
 /* Text cursor over editable text inside graph nodes (xyflow sets a pointer cursor on nodes). */
@@ -296,12 +312,17 @@
 .dark { --graph-dots: oklch(0.38 0.008 60); }
 
 .concept-checker,
-.concept-preview > img {
+.concept-icon,
+.tile-checker {
+  color: var(--tile-caption);
   --shade: color-mix(in srgb, var(--checker) 92%, black);
   --light: color-mix(in srgb, var(--checker) 92%, white);
   background: conic-gradient(var(--shade) 25%, var(--light) 0 50%, var(--shade) 0 75%, var(--light) 0) 0 0 / 16px 16px;
 }
 
+.concept-stencil { filter: var(--stencil-filter); }
+.tile-checker .concept-icon { background: transparent; }
+.concept-icon { background-size: 12px 12px; }
 .concept-checker {
   background-size: 10px 10px;
 }

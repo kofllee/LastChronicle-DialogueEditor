@@ -161,13 +161,13 @@ export function ConditionInput(props: ConditionProps) {
   const problems = useMemo(() => (mode !== "off" ? [] : conditionProblems(props.p, props.value)), [mode, props.p, props.value, engineReady]);
   if (mode !== "off")
     return (
-      <div className={cn("min-w-0", props.className)} onMouseLeave={() => !focus.current && setMode("off")}>
+      <div data-condition data-editor-field="condition" className={cn("min-w-0", props.className)} onMouseLeave={() => !focus.current && setMode("off")}>
         <ConditionEditor {...props} className="w-full" autoFocus={mode === "edit"} onFocus={() => ((focus.current = true), setMode("edit"))} onDone={() => ((focus.current = false), setMode("off"))} />
       </div>
     );
   return (
     <div
-      role="textbox"
+      data-condition data-editor-field="condition" role="textbox"
       tabIndex={0}
       title={problems.join("\n") || undefined}
       onMouseEnter={() => setMode("hover")}

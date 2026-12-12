@@ -544,7 +544,7 @@ const LinesView = memo(function LinesView({ data, selected }: NodeProps<Flow>) {
                 </Button>
               </div>
             </div>
-            <AutoText value={l.text} placeholder="Текст" className={cn("text-[13px] leading-snug", !l.speaker && "italic text-stone-600")}
+            <AutoText field={"line-" + l.id} value={l.text} placeholder="Текст" className={cn("text-[13px] leading-snug", !l.speaker && "italic text-stone-600")}
               onChange={(text) => set((x) => ({ ...x, lines: x.lines.map((y) => (y.id === l.id ? { ...y, text } : y)) }))} />
             <Translations line={l} langs={langs} onChange={(tr) => set((x) => ({ ...x, lines: x.lines.map((y) => (y.id === l.id ? { ...y, tr } : y)) }))} />
           </div>
@@ -573,7 +573,7 @@ const LinesView = memo(function LinesView({ data, selected }: NodeProps<Flow>) {
 function Translations({ line, langs, onChange }: { line: Line; langs: string[]; onChange: (tr: Record<string, string>) => void }) {
   return (
     <TranslationFields languages={langs} value={(lang) => line.tr[lang] ?? ""}>
-      {(lang) => <AutoText value={line.tr[lang] ?? ""} placeholder={LANGUAGE_NAME[lang] ?? lang} className="text-xs text-stone-600"
+      {(lang) => <AutoText field={"line-" + line.id + "-" + lang} value={line.tr[lang] ?? ""} placeholder={LANGUAGE_NAME[lang] ?? lang} className="text-xs text-stone-600"
         onChange={(text) => onChange({ ...line.tr, [lang]: text })} />}
     </TranslationFields>
   );
@@ -581,7 +581,7 @@ function Translations({ line, langs, onChange }: { line: Line; langs: string[]; 
 
 // The field keeps its own text while focused: the graph re-renders a moment after each change,
 // and taking the value back from it then would move the caret to the end.
-function AutoText({ value, onChange, placeholder, className }: { value: string; onChange: (v: string) => void; placeholder: string; className?: string }) {
+function AutoText({ field, value, onChange, placeholder, className }: { field: string; value: string; onChange: (v: string) => void; placeholder: string; className?: string }) {
   const ref = useRef<HTMLTextAreaElement>(null);
   const [text, setText] = useState(value);
   const sent = useRef<string[]>([]);
@@ -613,6 +613,7 @@ function AutoText({ value, onChange, placeholder, className }: { value: string; 
   }, [text]);
   return (
     <textarea
+      data-editor-field={field}
       ref={ref}
       rows={1}
       value={text}
