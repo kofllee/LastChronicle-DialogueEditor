@@ -3,7 +3,7 @@ import { announce } from "@/components/common";
 import { useEffect, useState } from "react";
 import { redo as cmRedo, undo as cmUndo } from "@codemirror/commands";
 import { EditorView } from "@codemirror/view";
-import { BookOpen, Boxes, Flag, LogOut, Monitor, Moon, Camera, Play, Shapes, Sun, Users } from "lucide-react";
+import { BookOpen, Boxes, Flag, LoaderCircle, LogOut, Monitor, Moon, Camera, Play, Shapes, Sun, Users } from "lucide-react";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { type Theme, useSettings } from "@/lib/settings";
 import { Toaster } from "@/components/ui/sonner";
@@ -13,7 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { type Presence, backend } from "@/lib/backend";
-import { loadEngine } from "@/lib/engine";
+import { useEngineStatus } from "@/lib/engine";
 import { LANGUAGE_NAME, PLAYER, languagesOf, sorted } from "@/lib/model";
 import { href, useRoute } from "@/lib/route";
 import { useStore } from "@/lib/store";
@@ -32,9 +32,8 @@ export default function App() {
   const theme = useSettings((s) => s.theme);
   useEffect(() => {
     init();
-    loadEngine().catch((e) => console.error("engine", e));
   }, [init]);
-  if (!ready && user === null) return <div className="flex h-screen items-center justify-center text-sm text-muted-foreground">Загрузка…</div>;
+  if (!ready && user === null) return <div className="flex h-screen items-center justify-center text-sm text-muted-foreground" role="status">Проверяем вход…</div>;
   return (
     <TooltipProvider delayDuration={300}>
       {user ? <Shell /> : <Login />}
@@ -211,6 +210,7 @@ function Shell() {
             ))}
           </div>
         )}
+        <EngineStatus />
         <SettingsPanel />
         <div className="flex items-center gap-2 border-t px-3 py-2.5 text-xs text-stone-500">
           <span
@@ -239,7 +239,17 @@ function Shell() {
   );
 }
 
-// One toast in the corner, replaced by the next undo / redo.
+function EngineStatus() {
+  const { main, workerLoading } = useEngineStatus();
+  const loading = main === "loading" || workerLoading;
+  if (!loading && main !== "error") return null;
+  return (
+    <div role={loading ? "status" : "alert"} className="flex items-center gap-2 border-t px-3 py-2 text-xs text-stone-600">
+      {loading && <LoaderCircle className="size-4 shrink-0 animate-spin" aria-hidden />}
+      {loading ? "Загружается движок .NET…" : "Не удалось загрузить движок .NET"}
+    </div>
+  );
+}
 
 // Settings stand at the bottom of the left column, always visible.
 function SettingsPanel() {

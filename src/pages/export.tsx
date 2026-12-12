@@ -151,7 +151,9 @@ export function ExportPage() {
           {/* Check: everything the game importer would say. */}
           <section className="space-y-3">
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm [&>span]:whitespace-nowrap">
-              {v.pending ? <span className="text-muted-foreground">Проверка…</span> : errors.length ? (
+              {v.pending ? <span className="text-muted-foreground">Проверка…</span> : v.failed ? (
+                <span role="alert" className="text-destructive">Не удалось проверить проект</span>
+              ) : errors.length ? (
                 <span className="flex items-center gap-1.5 font-medium text-red-700"><XCircle className="size-4" /> Ошибок: {errors.length}</span>
               ) : (
                 <span className="flex items-center gap-1.5 font-medium text-emerald-700"><CircleCheck className="size-4" /> Готово к игре</span>

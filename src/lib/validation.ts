@@ -9,6 +9,7 @@ export interface Validation {
   issues: (Issue & { node?: string; npc?: string })[];
   summary: string;
   pending: boolean;
+  failed: boolean;
 }
 
 const MESSAGES: [RegExp, string][] = [
@@ -87,6 +88,7 @@ export function useValidation(p: Project, enabled = true): Validation {
   const key = useMemo(() => JSON.stringify(built.sheets), [built]);
   // The last result is kept between pages: opening a character shows problems at once, without a second render.
   const [result, setResult] = useState<{ issues: Issue[]; summary: string } | null>(() => last?.result ?? null);
+  const [failedKey, setFailedKey] = useState<string | null>(null);
   const [pending, setPending] = useState(() => last?.key !== key);
 
   useEffect(() => {
@@ -96,6 +98,7 @@ export function useValidation(p: Project, enabled = true): Validation {
       setPending(false);
       return;
     }
+    setFailedKey(null);
     setPending(true);
     let live = true;
     const t = setTimeout(async () => {
@@ -103,6 +106,12 @@ export function useValidation(p: Project, enabled = true): Validation {
         const r = await engine.validate(built.sheets);
         last = { key, result: r };
         if (live) setResult(r);
+      } catch (e) {
+        console.error("validation", e);
+        if (live) {
+          setResult(null);
+          setFailedKey(key);
+        }
       } finally {
         if (live) setPending(false);
       }
@@ -135,6 +144,7 @@ export function useValidation(p: Project, enabled = true): Validation {
     // Same problems as before keep the same object, so graph nodes do not re-render for nothing.
     const json = JSON.stringify(byNode);
     const stable = json === lastByNode.json ? lastByNode.value : (lastByNode = { json, value: byNode }).value;
-    return { byNode: stable, issues, summary: result?.summary ?? "", pending: pending || last?.key !== key };
-  }, [built, result, pending, p, key]);
+    const failed = failedKey === key;
+    return { byNode: stable, issues, summary: result?.summary ?? "", pending: pending || (!failed && last?.key !== key), failed };
+  }, [built, result, pending, failedKey, p, key]);
 }

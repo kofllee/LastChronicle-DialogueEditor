@@ -72,6 +72,7 @@ export function SimulatorPage() {
   const tr = useMemo(() => translations(p, lang), [p.npcs, lang]); // eslint-disable-line react-hooks/exhaustive-deps
   const say = (text: string) => tr.get(text) ?? text;
   const [error, setError] = useState("");
+  const [starting, setStarting] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const built = useMemo(() => buildSheets(p), [p]);
   const key = useMemo(() => JSON.stringify(built.sheets), [built]);
@@ -83,14 +84,22 @@ export function SimulatorPage() {
   const start = async (s = setup) => {
     setError("");
     setSelected(null);
-    const r = await engine.simStart(built.sheets, { ...s, language: "" });
-    setStartedKey(key);
-    if (r.issues) {
-      setState(null);
-      setError(`Сначала исправьте ошибки (${r.issues.length}) на странице «Снимки»`);
-      return;
+    setStarting(true);
+    try {
+      const r = await engine.simStart(built.sheets, { ...s, language: "" });
+      setStartedKey(key);
+      if (r.issues) {
+        setState(null);
+        setError(`Сначала исправьте ошибки (${r.issues.length}) на странице «Снимки»`);
+        return;
+      }
+      setState(r);
+    } catch (e) {
+      console.error("simulator", e);
+      setError("Не удалось запустить симулятор. Попробуйте ещё раз.");
+    } finally {
+      setStarting(false);
     }
-    setState(r);
   };
 
   const conversation = (newCycle: boolean) => {
@@ -206,7 +215,7 @@ export function SimulatorPage() {
           <ToggleGroupItem value="base" className="px-2.5">RU</ToggleGroupItem>
           {languagesOf(p).map((l) => <ToggleGroupItem key={l} value={l} className="px-2.5">{l.toUpperCase()}</ToggleGroupItem>)}
         </ToggleGroup>
-        <Button size="sm" onClick={() => start()}><Play /> {state ? "Заново" : "Начать"}</Button>
+        <Button size="sm" disabled={starting} onClick={() => start()}><Play /> {state ? "Заново" : "Начать"}</Button>
       </PageHeader>
 
       <div className="flex min-h-0 flex-1">
@@ -215,7 +224,7 @@ export function SimulatorPage() {
           {changed && (
             <div className="m-4 mb-0 flex items-center gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm text-amber-800 dark:border-amber-300/20 dark:bg-amber-300/10 dark:text-amber-200">
               Диалоги изменились после начала разговора, партия идёт по старой версии.
-              <Button size="xs" variant="outline" className="ml-auto" onClick={() => start()}><RotateCcw /> Начать заново</Button>
+              <Button size="xs" variant="outline" className="ml-auto" disabled={starting} onClick={() => start()}><RotateCcw /> Начать заново</Button>
             </div>
           )}
           {state?.error && <div className="m-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-700">{state.error}</div>}
@@ -278,7 +287,7 @@ export function SimulatorPage() {
           )}
           {!state && !error && (
             <div className="flex flex-1 items-center justify-center">
-              <Button size="lg" onClick={() => start()}><Play /> Начать разговор</Button>
+              <Button size="lg" disabled={starting} onClick={() => start()}><Play /> Начать разговор</Button>
             </div>
           )}
         </section>

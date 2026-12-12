@@ -8,7 +8,7 @@ import { EditorState, type Extension } from "@codemirror/state";
 import { EditorView, keymap, placeholder as cmPlaceholder, tooltips } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import { basicSetup, minimalSetup } from "codemirror";
-import { engine } from "@/lib/engine";
+import { engine, loadEngine, useEngineStatus } from "@/lib/engine";
 import { EVENTS, PHASES, PHASE_LABEL, type Project, sorted, tileLabel } from "@/lib/model";
 import { cn } from "@/lib/utils";
 
@@ -149,7 +149,8 @@ export function ConditionInput(props: ConditionProps) {
   // natively; "edit": it has focus. Without either the field is plain highlighted text (cheap on big graphs).
   const [mode, setMode] = useState<"off" | "hover" | "edit">("off");
   const focus = useRef(false);
-  const problems = useMemo(() => (mode !== "off" ? [] : conditionProblems(props.p, props.value)), [mode, props.p, props.value]);
+  const engineReady = useEngineStatus((s) => s.main === "ready");
+  const problems = useMemo(() => (mode !== "off" ? [] : conditionProblems(props.p, props.value)), [mode, props.p, props.value, engineReady]);
   if (mode !== "off")
     return (
       <div className={cn("min-w-0", props.className)} onMouseLeave={() => !focus.current && setMode("off")}>
@@ -227,8 +228,9 @@ function ConditionEditor({ p, value, onChange, placeholder = "всегда", cla
       autocompletion({ override: [(ctx) => conditionCompletions(project.current, ctx)], icons: false, activateOnTypingDelay: 0 }),
       // The helper opens as soon as the field is clicked, not only while typing.
       EditorView.domEventHandlers({ focus: (_e, view) => void reopen(view), mousedown: (_e, view) => void (view.hasFocus && reopen(view)) }),
-      linter((v) => {
+      linter(async (v) => {
         const text = v.state.doc.toString();
+        if (text.trim()) await loadEngine().catch(() => undefined);
         return conditionProblems(project.current, text).map((message) => ({ from: 0, to: text.length, severity: "error", message }));
       }, { delay: 300 }),
       EditorView.updateListener.of((u) => u.docChanged && onDoc(u.state.doc.toString())),

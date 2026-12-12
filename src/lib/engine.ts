@@ -1,3 +1,5 @@
+import { create } from "zustand";
+
 // The game's own dialogue code (rules, conditions, importer) compiled to WebAssembly: engine/Program.cs.
 
 export interface Issue {
@@ -70,22 +72,35 @@ interface Api {
   SimNpc(): string;
 }
 
+const version = import.meta.env.VITE_ENGINE_VERSION;
+const enginePath = version ? `engine/${version}/` : "engine/";
+
+export const useEngineStatus = create<{
+  main: "idle" | "loading" | "ready" | "error";
+  workerLoading: boolean;
+}>(() => ({ main: "idle", workerLoading: false }));
+
 let loading: Promise<Api> | null = null;
 let api: Api | null = null;
 
 export function loadEngine(): Promise<Api> {
-  loading ??= (async () => {
-    const url = new URL("engine/_framework/dotnet.js", document.baseURI).href;
+  if (loading) return loading;
+  useEngineStatus.setState({ main: "loading" });
+  loading = (async () => {
+    const url = new URL(enginePath + "_framework/dotnet.js", document.baseURI).href;
     const { dotnet } = await import(/* @vite-ignore */ url);
     const runtime = await dotnet.create();
     const exports = await runtime.getAssemblyExports(runtime.getConfig().mainAssemblyName);
     api = exports.Api as Api;
+    useEngineStatus.setState({ main: "ready" });
     return api;
-  })();
+  })().catch((error: unknown) => {
+    loading = null;
+    useEngineStatus.setState({ main: "error" });
+    throw error;
+  });
   return loading;
 }
-
-export const engineReady = () => api;
 
 const json = <T>(text: string) => JSON.parse(text) as T;
 
@@ -97,8 +112,10 @@ const waiting = new Map<number, { resolve: (v: string) => void; reject: (e: Erro
 function validateInWorker(sheets: string): Promise<string> | null {
   if (worker === undefined) {
     try {
-      worker = new Worker(new URL("engine-worker.js", document.baseURI), { type: "module" });
+      worker = new Worker(new URL(enginePath + "engine-worker.js", document.baseURI), { type: "module" });
+      useEngineStatus.setState({ workerLoading: true });
       worker.onmessage = (e: MessageEvent<{ id: number; result?: string; error?: string }>) => {
+        useEngineStatus.setState({ workerLoading: false });
         const w = waiting.get(e.data.id);
         waiting.delete(e.data.id);
         if (e.data.error !== undefined) w?.reject(new Error(e.data.error));
@@ -107,6 +124,7 @@ function validateInWorker(sheets: string): Promise<string> | null {
       worker.onerror = () => {
         worker?.terminate();
         worker = null;
+        useEngineStatus.setState({ workerLoading: false });
         for (const w of waiting.values()) w.reject(new Error("worker failed"));
         waiting.clear();
       };
@@ -122,7 +140,10 @@ function validateInWorker(sheets: string): Promise<string> | null {
     const timer = setTimeout(() => {
       waiting.delete(id);
       w.terminate();
-      if (worker === w) worker = null;
+      if (worker === w) {
+        worker = null;
+        useEngineStatus.setState({ workerLoading: false });
+      }
       reject(new Error("worker timeout"));
     }, 10000);
     waiting.set(id, { resolve: (v) => (clearTimeout(timer), resolve(v)), reject: (e) => (clearTimeout(timer), reject(e)) });
