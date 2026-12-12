@@ -32,7 +32,6 @@ interface State {
   people: Presence[];
   setLocation(location: EditorLocation): void;
   selectGraphNode(page: string, row: string | null): void;
-  watchEditor(id?: string): void;
 }
 
 // What a step changed, in the words of the pages: "Диалог · Варен", "Флаг GateOpen".
@@ -226,7 +225,7 @@ export const useStore = create<State>((set, get) => {
     setLocation(location) {
       if (graphSelection && graphSelection.page !== location.page) graphSelection = null;
       const fallback = !location.row && graphSelection ? { row: graphSelection.row, label: "Выделена нода" } : {};
-      currentLocation = { ...location, ...fallback, watching: currentLocation.watching };
+      currentLocation = { ...location, ...fallback };
       presence?.track(currentLocation);
     },
     selectGraphNode(page, row) {
@@ -235,11 +234,6 @@ export const useStore = create<State>((set, get) => {
       if (currentLocation.page !== page || (row && currentLocation.row === row)) return;
       if (row) get().setLocation({ page, row, label: "Выделена нода" });
       else if (previous?.row === currentLocation.row) get().setLocation({ page });
-    },
-    watchEditor(id) {
-      if (currentLocation.watching === id) return;
-      currentLocation = { ...currentLocation, watching: id };
-      presence?.track(currentLocation);
     },
     undo() {
       flushEdits();

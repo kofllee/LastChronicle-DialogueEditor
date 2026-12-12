@@ -58,17 +58,14 @@ function OnlineEditors({ people, project, onJump, showBadges, onShowBadges }: {
   showBadges: boolean;
   onShowBadges: (value: boolean) => void;
 }) {
-  const watch = useStore((s) => s.watchEditor);
-  useEffect(() => () => watch(), [watch]);
-  const hover = (p: Presence) => ({ onPointerEnter: () => { if (!p.self) watch(p.id); }, onPointerLeave: () => watch(), onBlur: () => watch() });
   const [open, setOpen] = useState(false);
   if (!people.length) return null;
   const location = (p: Presence) => [p.self && "Вы", pageName(project, p.page), p.label, p.reconnecting && "Связь восстанавливается"].filter(Boolean).join(", ");
-  const jump = (p: Presence) => { watch(); setOpen(false); if (!p.self) onJump(p); };
+  const jump = (p: Presence) => { setOpen(false); if (!p.self) onJump(p); };
   return (
     <div className="flex shrink-0 items-center gap-1.5 border-t px-3 py-3" aria-label="Редакторы онлайн">
       {people.slice(0, 3).map((p) => (
-        <button key={p.id} type="button" {...hover(p)} aria-label={p.name + " — " + location(p)} title={p.name + " — " + location(p)} onClick={() => jump(p)}
+        <button key={p.id} type="button" aria-label={p.name + " — " + location(p)} title={p.name + " — " + location(p)} onClick={() => jump(p)}
           className={cn("rounded-full outline-offset-2 hover:ring-2 hover:ring-ring focus-visible:outline focus-visible:outline-ring", p.reconnecting && "opacity-60")}>
           <Avatar profile={p} className="size-7 border border-border" />
         </button>
@@ -79,7 +76,7 @@ function OnlineEditors({ people, project, onJump, showBadges, onShowBadges }: {
         </PopoverTrigger>
         <PopoverContent side="top" align="start" className="w-72 space-y-0.5 p-1.5">
           {people.map((p) => (
-            <button key={p.id} type="button" {...hover(p)} onClick={() => jump(p)} className="flex w-full items-center gap-2 rounded-md p-2 text-left hover:bg-accent focus-visible:bg-accent">
+            <button key={p.id} type="button" onClick={() => jump(p)} className="flex w-full items-center gap-2 rounded-md p-2 text-left hover:bg-accent focus-visible:bg-accent">
               <Avatar profile={p} className={cn("size-7", p.reconnecting && "opacity-60")} />
               <span className="min-w-0"><span className="block truncate text-sm">{p.name}</span><span className="block truncate text-xs text-muted-foreground">{location(p)}</span></span>
             </button>
@@ -260,11 +257,6 @@ function Shell() {
               <Button variant="ghost" size="icon-xs" onClick={signOut} aria-label="Выйти"><LogOut /></Button>
             )}
           </div>
-          {people.some((p) => !p.self && !p.reconnecting && p.watching === user?.id) && (
-            <div className="flex items-center gap-1">
-              {people.filter((p) => !p.self && !p.reconnecting && p.watching === user?.id).map((p) => <Avatar key={p.id} profile={p} className="size-4 ring-1 ring-ring" />)}
-            </div>
-          )}
         </div>
       </aside>
       <main ref={main} className="flex min-w-0 flex-1 flex-col">
