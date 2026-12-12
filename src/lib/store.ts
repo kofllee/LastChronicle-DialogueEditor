@@ -183,7 +183,11 @@ export const useStore = create<State>((set, get) => {
     user: null,
     ready: false,
     async init() {
-      const user = await backend.session();
+      // A broken or stuck saved session (old login, another tab holding it) must not leave a blank page: show the login.
+      const user = await Promise.race([
+        backend.session().catch((e) => (console.error("session", e), null)),
+        new Promise<null>((r) => setTimeout(() => r(null), 8000)),
+      ]);
       set({ user });
       // Runs once even when React mounts twice in development.
       if (user) await (loading ??= load());

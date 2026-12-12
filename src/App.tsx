@@ -34,7 +34,7 @@ export default function App() {
     init();
     loadEngine().catch((e) => console.error("engine", e));
   }, [init]);
-  if (!ready && user === null) return null;
+  if (!ready && user === null) return <div className="flex h-screen items-center justify-center text-sm text-muted-foreground">Загрузка…</div>;
   return (
     <TooltipProvider delayDuration={300}>
       {user ? <Shell /> : <Login />}
