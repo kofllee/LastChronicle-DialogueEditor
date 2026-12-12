@@ -44,37 +44,55 @@ export default function App() {
   );
 }
 
+// Sign-in without passwords: the email gets a letter with a link and a code; either one signs in.
 function Login() {
-  const signIn = useStore((s) => s.signIn);
+  const { sendCode, verifyCode } = useStore();
   const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
+  const [code, setCode] = useState("");
+  const [sent, setSent] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const act = async (fn: () => Promise<string | null>) => {
+    setBusy(true);
+    const e = await fn();
+    setError(e ?? "");
+    setBusy(false);
+    return !e;
+  };
   return (
     <div className="flex h-screen items-center justify-center bg-stone-100">
       <form
         className="w-80 space-y-4 rounded-xl border bg-background p-6 shadow-sm"
         onSubmit={async (e) => {
           e.preventDefault();
-          setBusy(true);
-          setError((await signIn(email, password)) ?? "");
-          setBusy(false);
+          if (!sent) setSent(await act(() => sendCode(email)));
+          else await act(() => verifyCode(email, code));
         }}
       >
         <div className="flex items-center gap-2">
           <img src="./favicon.svg" className="size-7" alt="" />
           <div className="font-semibold">Last Chronicle</div>
         </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="email">Почта</Label>
-          <Input id="email" type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required />
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="password">Пароль</Label>
-          <Input id="password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
-        </div>
+        {!sent ? (
+          <div className="space-y-1.5">
+            <Label htmlFor="email">Почта</Label>
+            <Input id="email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoFocus />
+            <p className="text-xs text-muted-foreground">Пароль не нужен: придёт письмо со ссылкой для входа.</p>
+          </div>
+        ) : (
+          <div className="space-y-1.5">
+            <p className="text-sm">Письмо ушло на <b>{email}</b>. Нажмите ссылку в нём или введите код из письма.</p>
+            <Label htmlFor="code">Код</Label>
+            <Input id="code" inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value)} required autoFocus />
+          </div>
+        )}
         {error && <p className="text-sm text-destructive">{error}</p>}
-        <Button className="w-full" disabled={busy}>Войти</Button>
+        <Button className="w-full" disabled={busy}>{sent ? "Войти" : "Прислать письмо"}</Button>
+        {sent && (
+          <button type="button" className="w-full text-xs text-muted-foreground hover:text-foreground" onClick={() => { setSent(false); setCode(""); setError(""); }}>
+            Другая почта или новое письмо
+          </button>
+        )}
       </form>
     </div>
   );

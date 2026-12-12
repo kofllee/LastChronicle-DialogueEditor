@@ -15,7 +15,8 @@ npm run dev      # http://localhost:5180  (?local = browser storage, no login)
 ## Supabase (one-time)
 
 1. SQL Editor → run `supabase/schema.sql`.
-2. Authentication → Users → add each editor (email + password). Sign-ups stay off.
+2. Authentication → Users → Add user → Send invitation for each editor (no passwords: sign-in is a link or code by email). Sign-ups stay off.
+   Authentication → URL Configuration: Site URL = the Pages address.
 3. `.env`: `VITE_SUPABASE_URL`, `VITE_SUPABASE_KEY` (publishable key).
 
 ## Export to the game

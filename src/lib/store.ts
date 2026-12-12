@@ -16,7 +16,8 @@ interface State {
   user: string | null;
   ready: boolean;
   init(): Promise<void>;
-  signIn(email: string, password: string): Promise<string | null>;
+  sendCode(email: string): Promise<string | null>;
+  verifyCode(email: string, code: string): Promise<string | null>;
   signOut(): Promise<void>;
   set<K extends Kind>(kind: K, id: string, value: Project[K][string]): void;
   update<K extends Kind>(kind: K, id: string, fn: (v: Project[K][string]) => Project[K][string]): void;
@@ -188,8 +189,9 @@ export const useStore = create<State>((set, get) => {
       if (user) await (loading ??= load());
       else set({ ready: true });
     },
-    async signIn(email, password) {
-      const error = await backend.signIn(email, password);
+    sendCode: (email) => backend.sendCode(email),
+    async verifyCode(email, code) {
+      const error = await backend.verifyCode(email, code);
       if (error) return error;
       set({ user: await backend.session(), ready: false });
       await load();

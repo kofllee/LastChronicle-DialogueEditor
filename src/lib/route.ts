@@ -2,7 +2,8 @@ import { useSyncExternalStore } from "react";
 
 // Hash routes (GitHub Pages serves a single page): #/characters, #/npc/Varen, #/sim ...
 
-const read = () => location.hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent);
+// A hash that is not a route (the sign-in link returns with #access_token=...) opens the start page.
+const read = () => (/^#?\/?[^=]*$/.test(location.hash) ? location.hash.replace(/^#\/?/, "") : "").split("/").map(decodeURIComponent);
 
 let current = read();
 window.addEventListener("hashchange", () => {

@@ -34,7 +34,8 @@ export interface Bundle {
 export interface Backend {
   mode: "supabase" | "local";
   session(): Promise<string | null>; // signed-in email
-  signIn(email: string, password: string): Promise<string | null>; // error text
+  sendCode(email: string): Promise<string | null>; // emails a sign-in link and code; error text
+  verifyCode(email: string, code: string): Promise<string | null>; // error text
   signOut(): Promise<void>;
   loadAll(): Promise<DocRow[]>;
   put(row: DocRow): Promise<void>;
@@ -71,9 +72,17 @@ function supabaseBackend(sb: SupabaseClient): Backend {
       const { data } = await sb.auth.getSession();
       return data.session?.user.email ?? null;
     },
-    async signIn(email, password) {
-      const { error } = await sb.auth.signInWithPassword({ email, password });
-      return error ? "Неверная почта или пароль" : null;
+    // No passwords: the letter has a link and a code. Only invited people (Authentication → Users) can sign in.
+    async sendCode(email) {
+      const { error } = await sb.auth.signInWithOtp({ email, options: { shouldCreateUser: false, emailRedirectTo: location.origin + location.pathname } });
+      if (!error) return null;
+      if (/signups? not allowed|not found/i.test(error.message)) return "Этой почты нет среди редакторов. Попросите приглашение.";
+      if (/rate|seconds/i.test(error.message)) return "Письма уходят не чаще раза в минуту, подождите немного.";
+      return error.message;
+    },
+    async verifyCode(email, code) {
+      const { error } = await sb.auth.verifyOtp({ email, token: code.trim(), type: "email" });
+      return error ? "Код не подошёл или устарел. Запросите новое письмо." : null;
     },
     async signOut() {
       await sb.auth.signOut();
@@ -183,7 +192,8 @@ function localBackend(): Backend {
   return {
     mode: "local",
     session: async () => "local",
-    signIn: async () => null,
+    sendCode: async () => null,
+    verifyCode: async () => null,
     signOut: async () => {},
     loadAll: async () => Object.values(docs()),
     async put(row) {
