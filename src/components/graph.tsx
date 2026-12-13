@@ -6,7 +6,7 @@ import { openMenu } from "@/components/context-menu";
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   Background, BaseEdge, Controls, EdgeLabelRenderer, Handle, NodeToolbar, Panel, Position, ReactFlow, ReactFlowProvider,
-  getSmoothStepPath, useReactFlow, useViewportStore, type Edge as FlowEdge, type EdgeProps, type Node as FlowNode, type NodeChangeset, type NodeProps,
+  SelectionMode, getSmoothStepPath, useReactFlow, useViewportStore, type Edge as FlowEdge, type EdgeProps, type Node as FlowNode, type NodeChangeset, type NodeProps,
 } from "@xyflow/react";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, GitBranch, GripVertical, Lock, LockOpen, MessageSquare, Percent, Plus, SplitSquareVertical, Trash2, X } from "lucide-react";
 import {
@@ -15,7 +15,7 @@ import {
   LANGUAGE_NAME, type Line, languagesOf,
 
 } from "@/lib/model";
-import { ROOT, addChild, moveChild, rebalance, removeNode, setChances, setPool, spread, updateNode, wrapNode } from "@/lib/tree";
+import { ROOT, addChild, moveChild, moveChildTo, rebalance, removeNode, setChances, setPool, spread, updateNode, wrapNode } from "@/lib/tree";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -34,6 +34,9 @@ interface Ctx {
   npc: string;
   problems: Record<string, string[]>;
   highlight: string | null;
+  multi: boolean; // several nodes selected: no per-node toolbar, one panel for all
+  reorder(parent: string, from: number, to: number): void; // in the free layout every block keeps its place
+  free: boolean; // free layout: places are by hand, so left / right arrows would only renumber the branches
   change(fn: (events: EventNode[]) => EventNode[]): void;
 }
 
@@ -47,7 +50,7 @@ type EdgeData = { parent: string; index: number; siblings: number; label: string
 // A short name of a branch for the chance window: its first line, condition or event.
 const branchName = (n: GraphNode) =>
   n.kind === "lines" ? n.lines.find((l) => l.text.trim())?.text.trim() || "Пустые реплики"
-  : n.kind === "cond" ? n.condition.trim() || "Условие"
+  : n.kind === "cond" ? n.condition.trim() || "всегда"
   : EVENT_LABEL[n.event] ?? n.event;
 
 const GAP_X = 36, GAP_Y = 56;
@@ -88,7 +91,7 @@ function layout(events: EventNode[], sizes: Map<string, { width: number; height:
     const chances = n ? effectiveChances(n) : kids.map(() => null);
     const whole = chances.every((c) => c != null) ? spread(chances as number[]) : null; // whole percents adding to 100
     const pool = n ? isPool(n) : false;
-    const branches = pool && whole ? kids.map((k, i) => ({ name: branchName(k), chance: whole[i] })) : undefined;
+    const branches = kids.length > 1 || pool ? kids.map((k, i) => ({ name: branchName(k), chance: whole?.[i] ?? 0 })) : undefined;
     let cx = x;
     let firstCenter = x + s.width / 2;
     kids.forEach((k, i) => {
@@ -123,6 +126,36 @@ export function DialogueGraph(props: GraphProps) {
 // Strict: the tree lays itself out. Free: nodes stay where they were dragged; the places are kept
 // with the dialogue, so switching back and forth keeps them.
 type Mode = "strict" | "free";
+type Reorder = { id: string; parent: string; from: number; to: number; x: number };
+const LIFT = 10; // how far a dragged branch rises above the tree
+const GLIDE_MS = 200;
+
+// Positions that glide to their targets (siblings making room for a dragged branch). Nodes in skip follow at once.
+function useGlide(targets: Map<string, { x: number; y: number }>, skip: Set<string>, on: boolean) {
+  const current = useRef(targets);
+  const [shown, setShown] = useState(targets);
+  useEffect(() => {
+    if (!on) { current.current = targets; setShown(targets); return; }
+    const from = new Map(current.current);
+    const start = performance.now();
+    let frame = 0;
+    const tick = (now: number) => {
+      const k = Math.min(1, (now - start) / GLIDE_MS);
+      const ease = 1 - (1 - k) ** 3;
+      const next = new Map<string, { x: number; y: number }>();
+      for (const [id, to] of targets) {
+        const f = from.get(id);
+        next.set(id, skip.has(id) || !f ? to : { x: f.x + (to.x - f.x) * ease, y: f.y + (to.y - f.y) * ease });
+      }
+      current.current = next;
+      setShown(next);
+      if (k < 1) frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [targets, skip, on]);
+  return on ? shown : targets;
+}
 const SNAP_GRID = 12; // half the background dot spacing
 const SNAP_ALIGN = 16; // how close a node's middle must come to a linked node's middle to line up with it
 const NO_POSITIONS: Positions = {};
@@ -134,6 +167,8 @@ function GraphInner({ p, doc, onChange, onPositions, problems, highlight = null 
     setModeState(m);
   };
   const free = mode === "free";
+  const freeRef = useRef(free);
+  freeRef.current = free;
   const [drag, setDrag] = useState<Positions>({});
   const dragRef = useRef(drag);
   dragRef.current = drag;
@@ -142,28 +177,84 @@ function GraphInner({ p, doc, onChange, onPositions, problems, highlight = null 
   const events = useRef(doc.events);
   events.current = doc.events;
   const change = useCallback((fn: (e: EventNode[]) => EventNode[]) => onChange(fn(events.current)), [onChange]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  // Several nodes can be selected: Shift or Ctrl click adds one, Shift drag on the canvas draws a box.
+  const [selection, setSelection] = useState<string[]>([]);
+  const selectedId = selection.length === 1 ? selection[0] : null;
+  const setSelectedId = useCallback((id: string | null) => setSelection(id ? [id] : []), []);
   const selectGraphNode = useStore((state) => state.selectGraphNode);
   useEffect(() => {
     selectGraphNode("npc/" + doc.id, selectedId);
   }, [doc.id, selectGraphNode, selectedId]);
-  const laid = useMemo(() => layout(doc.events, sizes), [doc.events, sizes]);
+  const base = useMemo(() => layout(doc.events, sizes), [doc.events, sizes]);
+  // Automatic layout: a branch with its whole subtree is lifted and dragged sideways; the tree is laid out
+  // with the branch already at its new place, so the siblings make room while dragging.
+  const [reorder, setReorder] = useState<Reorder | null>(null);
+  const reorderRef = useRef(reorder);
+  reorderRef.current = reorder;
+  const rFrom = reorder?.from, rTo = reorder?.to, rParent = reorder?.parent;
+  const laid = useMemo(
+    () => (rParent !== undefined && rFrom !== rTo ? layout(moveChildTo(doc.events, rParent, rFrom!, rTo!), sizes) : base),
+    [base, doc.events, sizes, rParent, rFrom, rTo],
+  );
+  const lifted = useMemo(() => {
+    const set = new Set<string>();
+    if (!reorder) return set;
+    const kids = new Map<string, string[]>();
+    for (const e of laid.edges) kids.set(e.source, [...(kids.get(e.source) ?? []), e.target]);
+    const walk = (id: string) => { set.add(id); for (const k of kids.get(id) ?? []) walk(k); };
+    walk(reorder.id);
+    return set;
+  }, [laid.edges, reorder?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const targets = useMemo(() => {
+    const at = new Map(laid.nodes.map((n) => [n.id, n.position]));
+    if (!reorder) return at;
+    const me = at.get(reorder.id);
+    const dx = me ? reorder.x - me.x : 0;
+    for (const id of lifted) { const q = at.get(id)!; at.set(id, { x: q.x + dx, y: q.y - LIFT }); }
+    return at;
+  }, [laid.nodes, reorder, lifted]);
+  const [settling, setSettling] = useState(false);
+  const shown = useGlide(targets, lifted, !free && (!!reorder || settling));
   // Nodes are controlled: measured sizes and selection are kept here.
   const nodes = useMemo(
     () => laid.nodes.map((n) => ({
       ...n,
-      position: free ? (drag[n.id] ?? saved[n.id] ?? n.position) : n.position,
-      draggable: free,
-      selected: n.id === selectedId,
+      position: free ? (drag[n.id] ?? saved[n.id] ?? n.position) : (shown.get(n.id) ?? n.position),
+      // Automatic layout: a branch is dragged sideways among its siblings to change the order.
+      draggable: free || (n.type !== "start" && n.data.siblings > 1),
+      selected: selection.includes(n.id),
       measured: sizes.get(n.id),
+      className: lifted.has(n.id) ? "graph-lifted" : undefined,
+      zIndex: lifted.has(n.id) ? 1000 : undefined,
     })),
-    [laid.nodes, selectedId, sizes, free, drag, saved],
+    [laid.nodes, selection, sizes, free, drag, saved, shown, lifted],
   );
   const edges = laid.edges;
   // Nodes read the project only for names, tiles and flags: dialogue edits keep the same object,
   // so typing in one node does not re-render every node of the graph.
   const lite = useMemo<Project>(() => ({ ...p, npcs: {} }), [p.characters, p.concepts, p.tiles, p.flags, p.meta]); // eslint-disable-line react-hooks/exhaustive-deps
-  const ctx = useMemo<Ctx>(() => ({ p: lite, npc: doc.id, problems, change, highlight }), [lite, doc.id, problems, change, highlight]);
+  // Free layout: blocks that were never moved stand where the tree put them. Before the order changes their
+  // places are pinned, so nothing jumps: only the numbers on the lines change.
+  const reorderBranches = useCallback((parent: string, from: number, to: number) => {
+    if (from === to) return;
+    if (freeRef.current) {
+      const pinned = Object.fromEntries(nodesRef.current.map((n) => [n.id, positionsRef.current[n.id] ?? n.position]));
+      onPositions(pinned);
+    }
+    change((ev) => moveChildTo(ev, parent, from, to));
+  }, [change, onPositions]);
+  const multi = selection.length > 1;
+  // Esc clears a multiple selection (not while typing in a field).
+  useEffect(() => {
+    if (!multi) return;
+    const key = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      if (e.key === "Escape" && !t.closest("input, textarea, [contenteditable=true]")) setSelection([]);
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [multi]);
+  const ctx = useMemo<Ctx>(() => ({ p: lite, npc: doc.id, problems, change, highlight, multi, free, reorder: reorderBranches }), [lite, doc.id, problems, change, highlight, multi, free, reorderBranches]);
   const flow = useReactFlow();
   const dark = isDark(useSettings((s) => s.theme));
 
@@ -171,6 +262,8 @@ function GraphInner({ p, doc, onChange, onPositions, problems, highlight = null 
   positionsRef.current = saved;
   // Snapping while a node is dragged: its middle lines up with a linked node (parent or child) when close,
   // so the connection becomes straight; otherwise it sits on the half-step of the background grid.
+  const baseRef = useRef(base);
+  baseRef.current = base;
   const nodesRef = useRef(nodes);
   nodesRef.current = nodes;
   const snap = useCallback((id: string, pos: { x: number; y: number }) => {
@@ -190,7 +283,28 @@ function GraphInner({ p, doc, onChange, onPositions, problems, highlight = null 
   }, [laid.edges, sizes]);
   const onNodesChange = useCallback((changes: NodeChangeset<Flow>) => {
     const moved = changes.getByType("position");
-    if (moved.length) {
+    if (moved.length && !freeRef.current) {
+      // Automatic layout: only one branch moves, sideways; on drop it takes the place among its siblings.
+      const c = moved[0];
+      // Places are compared in the layout before the drag, so the target does not flicker while siblings move.
+      const me = baseRef.current.nodes.find((n) => n.id === c.id);
+      if (me && moved.length === 1) {
+        if (c.position) {
+          const x = c.position.x + (sizes.get(c.id)?.width ?? 0) / 2;
+          const others = baseRef.current.nodes.filter((n) => n.id !== c.id && n.data.parent === me.data.parent);
+          const to = others.filter((n) => n.position.x + (sizes.get(n.id)?.width ?? 0) / 2 < x).length;
+          setReorder({ id: c.id, parent: me.data.parent, from: me.data.index, to, x: c.position.x });
+        }
+        if (c.dragging === false) {
+          const r = reorderRef.current;
+          if (r && r.to !== r.from) change((e) => moveChildTo(e, r.parent, r.from, r.to));
+          setReorder(null);
+          // The dropped subtree glides into its slot.
+          setSettling(true);
+          setTimeout(() => setSettling(false), GLIDE_MS + 40);
+        }
+      }
+    } else if (moved.length) {
       const live = moved.filter((c) => c.position).map((c) => ({ ...c, position: snap(c.id, c.position!) }));
       if (live.length) setDrag((old) => ({ ...old, ...Object.fromEntries(live.map((c) => [c.id, c.position!])) }));
       if (moved.some((c) => c.dragging === false)) {
@@ -200,10 +314,12 @@ function GraphInner({ p, doc, onChange, onPositions, problems, highlight = null 
         setDrag({});
       }
     }
-    for (const c of changes.getByType("select")) {
-      if (c.selected) setSelectedId(c.id);
-      else setSelectedId((old) => (old === c.id ? null : old));
-    }
+    const picked = changes.getByType("select");
+    if (picked.length) setSelection((old) => {
+      const next = new Set(old);
+      for (const c of picked) if (c.selected) next.add(c.id); else next.delete(c.id);
+      return [...next];
+    });
     const dims = changes.getByType("dimensions").filter((c) => c.dimensions);
     if (!dims.length) return;
     setSizes((old) => {
@@ -218,7 +334,7 @@ function GraphInner({ p, doc, onChange, onPositions, problems, highlight = null 
       }
       return next ?? old;
     });
-  }, [onPositions, snap]);
+  }, [onPositions, snap, change, sizes]);
 
   useEffect(() => {
     if (!highlight) return;
@@ -239,7 +355,11 @@ function GraphInner({ p, doc, onChange, onPositions, problems, highlight = null 
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
         onNodesChange={onNodesChange}
-        nodesDraggable={free}
+        nodesDraggable
+        nodeDragThreshold={4}
+        multiSelectionKeyCode={["Shift", "Control", "Meta"]}
+        selectionKeyCode="Shift"
+        selectionMode={SelectionMode.Partial}
         nodesConnectable={false}
         edgesFocusable={false}
         elementsSelectable
@@ -272,6 +392,14 @@ function GraphInner({ p, doc, onChange, onPositions, problems, highlight = null 
               </button>
             ))}
           </div>
+          {multi && (
+            <div className="flex h-8 items-center gap-1 rounded-lg border bg-background pl-2.5 pr-0.5 text-xs shadow-sm">
+              <span className="text-muted-foreground">Выбрано: {selection.length}</span>
+              <Button variant="ghost" size="icon-sm" className="hover:text-destructive" aria-label="Удалить выбранные" title="Удалить выбранные"
+                onClick={() => { const ids = selection.filter((id) => id !== ROOT); setSelection([]); change((e) => ids.reduce(removeNode, e)); }}><Trash2 /></Button>
+              <Button variant="ghost" size="icon-sm" aria-label="Снять выделение" title="Снять выделение (Esc)" onClick={() => setSelection([])}><X /></Button>
+            </div>
+          )}
           {free && Object.keys(saved).length > 0 && (
             <Button size="sm" variant="outline" className="shadow-sm" onClick={() => onPositions({})} title="Сбросить свободную раскладку: все узлы вернутся на места дерева">Сбросить</Button>
           )}
@@ -310,14 +438,14 @@ function AddMenu({ parent, event }: { parent: string; event?: boolean }) {
 }
 
 function Toolbar({ data, wrap }: { data: NodeData; wrap?: boolean }) {
-  const { change } = useContext(GraphCtx);
+  const { change, free } = useContext(GraphCtx);
   const zoom = useContext(PopupScale);
   const id = data.node!.id;
   return (
     // The toolbar box is placed by xyflow; only its content is zoomed, so it stays above the node at any zoom.
     <NodeToolbar position={Position.Top} offset={8 * zoom}>
       <div style={{ zoom }} className="flex gap-0.5 rounded-lg border bg-background p-0.5 shadow-sm">
-      {data.siblings > 1 && (
+      {data.siblings > 1 && !free && (
         <>
           <Button variant="ghost" size="icon-sm" disabled={data.index === 0} onClick={() => change((e) => moveChild(e, data.parent, data.index, -1))} aria-label="Левее"><ArrowLeft /></Button>
           <Button variant="ghost" size="icon-sm" disabled={data.index === data.siblings - 1} onClick={() => change((e) => moveChild(e, data.parent, data.index, 1))} aria-label="Правее"><ArrowRight /></Button>
@@ -372,12 +500,13 @@ const StartView = memo(function StartView() {
 });
 
 const EventView = memo(function EventView({ data, selected }: NodeProps<Flow>) {
+  const { multi } = useContext(GraphCtx);
   const { change } = useContext(GraphCtx);
   const n = data.node as EventNode;
   const set = (fn: (x: EventNode) => EventNode) => change((e) => updateNode<EventNode>(e, n.id, fn));
   return (
     <Shell id={n.id} selected={selected} className="w-[280px] border-indigo-200 dark:border-indigo-300/25">
-      {selected && <Toolbar data={data} />}
+      {selected && !multi && <Toolbar data={data} />}
       <div className="rounded-t-xl bg-indigo-50 px-3 pt-2 pb-1 text-[11px] font-semibold uppercase tracking-wide text-indigo-500 dark:bg-indigo-300/10 dark:text-indigo-300">Событие</div>
       <div className="space-y-1.5 px-2 pt-1.5 pb-4">
         <Select value={n.event} onValueChange={(v) => set((x) => ({ ...x, event: v as DialogueEvent, tile: TILE_EVENTS.includes(v as DialogueEvent) ? x.tile : "" }))}>
@@ -399,11 +528,12 @@ const EventView = memo(function EventView({ data, selected }: NodeProps<Flow>) {
 });
 
 const CondView = memo(function CondView({ data, selected }: NodeProps<Flow>) {
+  const { multi } = useContext(GraphCtx);
   const { p, change } = useContext(GraphCtx);
   const n = data.node as CondNode;
   return (
     <Shell id={n.id} selected={selected} className="w-[300px] border-amber-200 dark:border-amber-300/20">
-      {selected && <Toolbar data={data} wrap />}
+      {selected && !multi && <Toolbar data={data} wrap />}
       <div className="flex items-center gap-2 px-2 pt-2 pb-4">
         <span className="shrink-0 rounded-md bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800 ring-1 ring-amber-200 ring-inset dark:bg-[oklch(0.32_0.06_75)] dark:text-[oklch(0.88_0.12_80)] dark:ring-[oklch(0.45_0.08_75)]">если</span>
         <ConditionInput p={p} value={n.condition} className="flex-1" onChange={(condition) => change((e) => updateNode<CondNode>(e, n.id, (x) => ({ ...x, condition })))} />
@@ -422,6 +552,7 @@ const REPEATS: { value: Repeat; label: string }[] = [
 ];
 
 const LinesView = memo(function LinesView({ data, selected }: NodeProps<Flow>) {
+  const { multi } = useContext(GraphCtx);
   const { p, npc, change } = useContext(GraphCtx);
   const n = data.node as LinesNode;
   const set = (fn: (x: LinesNode) => LinesNode) => change((e) => updateNode<LinesNode>(e, n.id, fn));
@@ -451,7 +582,7 @@ const LinesView = memo(function LinesView({ data, selected }: NodeProps<Flow>) {
   };
   return (
     <Shell id={n.id} selected={selected} className="w-[340px]">
-      {selected && <Toolbar data={data} wrap />}
+      {selected && !multi && <Toolbar data={data} wrap />}
       <div className="flex items-center justify-between gap-3 px-3 pt-3 pb-1">
         <span className="text-[11px] font-semibold uppercase tracking-wide text-stone-400">Реплики</span>
         <div role="radiogroup" className="nodrag flex rounded-lg bg-stone-100 p-0.5 ring-1 ring-stone-200">
@@ -695,7 +826,7 @@ function EdgeMenu({ d }: { d: EdgeData }) {
           {d.label}
         </button>
       </PopoverTrigger>
-      <PopoverContent ref={content} className={cn("space-y-2.5 p-3", d.pool ? "w-80" : "w-60")} align="center">
+      <PopoverContent ref={content} className={cn("space-y-2.5 p-3", d.pool ? "w-80" : "w-72")} align="center">
         {d.pool && d.branches ? (
           <>
             {open && <Chances d={d} branches={d.branches} />}
@@ -706,12 +837,53 @@ function EdgeMenu({ d }: { d: EdgeData }) {
           </>
         ) : (
           <>
-            <p className="text-[11px] text-muted-foreground">Играет первая подходящая ветка слева направо.</p>
+            {open && d.branches && <BranchOrder d={d} branches={d.branches} />}
             <Button variant="outline" size="sm" className="w-full" onClick={() => run((ev) => setPool(ev, d.parent, true))}><Percent /> Шансы поровну</Button>
           </>
         )}
       </PopoverContent>
     </Popover>
+  );
+}
+
+// Order of the branches of one fork, by dragging rows: works in both layouts (in the free one the blocks
+// stay where they are, only their numbers change).
+function BranchOrder({ d, branches }: { d: EdgeData; branches: Branch[] }) {
+  const { reorder } = useContext(GraphCtx);
+  const list = useRef<HTMLDivElement>(null);
+  const [drag, setDrag] = useState<{ from: number; to: number; dy: number; y0: number } | null>(null);
+  const order = branches.map((_, i) => i);
+  if (drag) { order.splice(drag.from, 1); order.splice(drag.to, 0, drag.from); }
+  const rowHeight = () => (list.current?.firstElementChild as HTMLElement | null)?.offsetHeight ?? 28;
+  return (
+    <div className="space-y-2">
+      <div className="text-xs font-medium">Порядок веток</div>
+      <div ref={list} className="space-y-0.5">
+        {order.map((i, place) => (
+          <div key={i}
+            onPointerDown={(e) => { if (e.button !== 0) return; e.currentTarget.setPointerCapture(e.pointerId); setDrag({ from: i, to: i, dy: 0, y0: e.clientY }); }}
+            onPointerMove={(e) => {
+              if (!drag) return;
+              const dy = e.clientY - drag.y0;
+              const to = Math.max(0, Math.min(branches.length - 1, drag.from + Math.round(dy / rowHeight())));
+              setDrag({ ...drag, dy, to });
+            }}
+            onPointerUp={() => {
+              if (drag && drag.to !== drag.from) reorder(d.parent, drag.from, drag.to);
+              setDrag(null);
+            }}
+            style={drag?.from === i ? { transform: `translateY(${drag.dy - (drag.to - drag.from) * rowHeight()}px)` } : undefined}
+            className={cn("flex cursor-grab touch-none items-center gap-2 rounded-md border border-transparent px-1.5 py-1 text-xs transition-colors select-none hover:bg-[var(--hover)]",
+              i === d.index && "bg-sky-50 dark:bg-sky-400/10",
+              drag?.from === i && "relative z-10 cursor-grabbing border-border bg-background shadow-md")}>
+            <GripVertical className="size-3.5 shrink-0 text-muted-foreground" />
+            <span className="w-3 shrink-0 text-center font-semibold tabular-nums text-muted-foreground">{place + 1}</span>
+            <span className="min-w-0 flex-1 truncate" title={branches[i].name}>{branches[i].name}</span>
+          </div>
+        ))}
+      </div>
+      <p className="text-[11px] leading-snug text-muted-foreground">Тяните строку вверх или вниз. Играет первая подходящая ветка.</p>
+    </div>
   );
 }
 

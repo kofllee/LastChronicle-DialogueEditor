@@ -85,6 +85,16 @@ export const moveChild = (events: EventNode[], parent: string, index: number, de
     return { ...n, children };
   });
 
+// A branch dragged to another place among its siblings (drag and drop in the automatic layout).
+export const moveChildTo = (events: EventNode[], parent: string, from: number, to: number) =>
+  edit(events, parent, (n) => {
+    if (from === to || to < 0 || to >= n.children.length) return n;
+    const children = [...n.children];
+    const [item] = children.splice(from, 1);
+    children.splice(to, 0, item);
+    return { ...n, children };
+  });
+
 // One branch gets its percent; the others share the rest in their current proportions, so the total stays 100%.
 export const setChance = (events: EventNode[], parent: string, index: number, chance: number) =>
   edit(events, parent, (n) => {
