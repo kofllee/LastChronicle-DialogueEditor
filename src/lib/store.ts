@@ -15,6 +15,7 @@ interface State {
   error: string;
   user: EditorProfile | null;
   authError: string;
+  revoked: boolean; // signed in, but taken off the allowlist since: the page is covered until sign-out
   ready: boolean;
   init(): Promise<void>;
   signIn(): Promise<void>;
@@ -120,6 +121,7 @@ export const useStore = create<State>((set, get) => {
           if (dirty.size === 0) set({ status: "saved", error: "" });
         } catch (e) {
           set({ status: "error", error: (e as Error).message });
+          checkAccess(); // a refused save is the usual first sign of a removed access
         }
       }, 500),
     );
@@ -158,6 +160,28 @@ export const useStore = create<State>((set, get) => {
     return true;
   };
 
+  // Access can be removed while the page is open: checked every minute, on return to the tab and after a failed save.
+  let checking = false;
+  const checkAccess = async () => {
+    if (checking || !get().user || get().revoked) return;
+    checking = true;
+    try {
+      if (!(await backend.hasAccess())) {
+        set({ revoked: true });
+        presence?.close();
+        presence = null;
+        unsubscribe?.();
+        unsubscribe = null;
+      }
+    } catch { /* offline: try again later */ } finally {
+      checking = false;
+    }
+  };
+  if (backend.mode === "supabase") {
+    setInterval(checkAccess, 60_000);
+    window.addEventListener("focus", checkAccess);
+  }
+
   const load = async () => {
     set({ status: "loading" });
     try {
@@ -189,6 +213,7 @@ export const useStore = create<State>((set, get) => {
     error: "",
     user: null,
     authError: "",
+    revoked: false,
     ready: false,
     async init() {
       await (loading ??= (async () => {
@@ -218,7 +243,7 @@ export const useStore = create<State>((set, get) => {
       unsubscribe?.();
       unsubscribe = null;
       loading = null;
-      set({ user: null, people: [], authError: "", project: emptyProject() });
+      set({ user: null, people: [], authError: "", revoked: false, project: emptyProject() });
     },
     canUndo: false,
     rev: 0,

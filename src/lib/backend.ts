@@ -35,6 +35,7 @@ export interface Bundle {
 export interface Backend {
   mode: "supabase" | "local";
   session(): Promise<EditorProfile | null>;
+  hasAccess(): Promise<boolean>; // the signed-in account is still on the allowlist (false only when it surely is not)
   signIn(): Promise<void>;
   signOut(): Promise<void>;
   loadAll(): Promise<DocRow[]>;
@@ -108,6 +109,10 @@ function supabaseBackend(sb: SupabaseClient): Backend {
         throw new Error("У этого Google-аккаунта нет доступа к редактору.");
       }
       return { ...profile.data, email: data.session.user.email, avatar: googleAvatar(profile.data.avatar) } as EditorProfile;
+    },
+    async hasAccess() {
+      const profile = await sb.rpc("editor_profile");
+      return !!profile.error || !!profile.data; // a network error is not a revoked access
     },
     async signIn() {
       const redirectTo = location.origin + location.pathname + location.search;
@@ -400,6 +405,7 @@ function localBackend(): Backend {
   return {
     mode: "local",
     session: async () => ({ id: "local", name: "Локально", avatar: null }),
+    hasAccess: async () => true,
     signIn: async () => {},
     signOut: async () => {},
     loadAll: async () => Object.values(docs()),
