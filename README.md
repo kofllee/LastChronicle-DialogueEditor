@@ -23,6 +23,11 @@ npm run dev      # http://localhost:5180  (?local = browser storage, no login)
    values (lower('owner@example.com')), (lower('editor@example.com'))
    on conflict do nothing;
    ```
+   To let any verified Google account in (open testing), add the row `all`; delete it to go back to the list:
+   ```sql
+   insert into public.editor_allowlist (email) values ('all') on conflict do nothing;
+   delete from public.editor_allowlist where email = 'all';
+   ```
 5. Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_KEY` (publishable key) for the build.
 
 ## Export to the game

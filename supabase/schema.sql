@@ -16,11 +16,12 @@ language sql stable security definer set search_path = ''
 as $
   select jsonb_build_object(
     'id', i.user_id,
-    'name', coalesce(nullif(i.identity_data ->> 'full_name', ''), nullif(i.identity_data ->> 'name', ''), split_part(a.email, '@', 1)),
+    'name', coalesce(nullif(i.identity_data ->> 'full_name', ''), nullif(i.identity_data ->> 'name', ''), split_part(i.identity_data ->> 'email', '@', 1)),
     'avatar', coalesce(i.identity_data ->> 'avatar_url', i.identity_data ->> 'picture')
   )
   from auth.identities i
-  join public.editor_allowlist a on a.email = lower(i.identity_data ->> 'email')
+  -- The row 'all' lets any verified Google account in (open testing); delete it to go back to the list.
+  join public.editor_allowlist a on a.email in (lower(i.identity_data ->> 'email'), 'all')
   where i.user_id = auth.uid()
     and i.provider = 'google'
     and i.identity_data ->> 'email_verified' = 'true'
